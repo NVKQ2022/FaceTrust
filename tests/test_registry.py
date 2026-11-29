@@ -2,11 +2,10 @@
 Tests for ModelRegistry dynamic plugin registration and Dependency Injection.
 """
 
-import pytest
 import numpy as np
+import pytest
+from facetrust.backends.base import BaseDetector
 from facetrust.core.registry import ModelRegistry
-from facetrust.backends.base import BaseDetector, BaseEmbedder
-from facetrust.core.types import FaceDetection
 
 
 class MockDetector(BaseDetector):
@@ -19,15 +18,18 @@ class MockDetector(BaseDetector):
 
 
 def test_model_registry_custom_registration():
-    @ModelRegistry.register_detector("test_mock")
-    class CustomDetector(MockDetector):
-        pass
+    try:
+        @ModelRegistry.register_detector("test_mock")
+        class CustomDetector(MockDetector):
+            pass
 
-    assert "test_mock" in ModelRegistry.list_available()["detectors"]
+        assert "test_mock" in ModelRegistry.list_available()["detectors"]
 
-    inst = ModelRegistry.create_detector("test_mock")
-    assert isinstance(inst, CustomDetector)
-    assert inst.name == "MockDetector"
+        inst = ModelRegistry.create_detector("test_mock")
+        assert isinstance(inst, CustomDetector)
+        assert inst.name == "MockDetector"
+    finally:
+        ModelRegistry._detectors.pop("test_mock", None)
 
 
 def test_model_registry_direct_instance_injection():

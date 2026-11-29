@@ -4,10 +4,7 @@ Tests for FaceTrust domain types and DTO models.
 
 from facetrust.core.types import (
     BoundingBox,
-    FacialKeypoints,
-    FaceDetection,
     LivenessResult,
-    Point2D,
     VerificationResult,
 )
 
@@ -40,7 +37,9 @@ def test_verification_result_is_trusted():
         similarity=0.75,
         threshold=0.40,
         status="MATCH",
-        probe_liveness=LivenessResult(is_real=False, confidence=0.15, label="Spoof", attack_type="replay"),
+        probe_liveness=LivenessResult(
+            is_real=False, confidence=0.15, label="Spoof", attack_type="replay"
+        ),
     )
     assert res_spoof.is_trusted is False
 

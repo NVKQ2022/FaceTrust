@@ -2,9 +2,13 @@
 Tests for Universal ImageCodec.
 """
 
-import cv2
+import base64
+from unittest.mock import patch
 import numpy as np
+import pytest
 from PIL import Image
+
+from facetrust.core.exceptions import ImageDecodeError
 from facetrust.utils.image import ImageCodec
 
 
@@ -28,3 +32,31 @@ def test_image_codec_base64_roundtrip():
     b64_str = ImageCodec.to_base64(original)
     decoded = ImageCodec.to_bgr(b64_str)
     assert decoded.shape == (50, 50, 3)
+
+
+def test_image_codec_rgb_and_url_and_errors():
+    # RGB array converted properly to BGR
+    rgb = np.zeros((10, 10, 3), dtype=np.uint8)
+    rgb[:, :, 0] = 255  # Pure Red in RGB
+    bgr = ImageCodec.to_bgr(rgb, color_format="rgb")
+    assert bgr[0, 0, 2] == 255 and bgr[0, 0, 0] == 0
+
+    with pytest.raises(ImageDecodeError):
+        ImageCodec.to_bgr(b"not_an_image_payload")
+
+    # Mock URL fetch returning PNG bytes
+    png_bytes = base64.b64decode(ImageCodec.to_base64(bgr, format=".png"))
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return png_bytes
+
+    with patch("facetrust.utils.image.urllib.request.urlopen", return_value=FakeResp()):
+        loaded = ImageCodec.to_bgr("https://example.com/face.png")
+        assert loaded.shape == (10, 10, 3)

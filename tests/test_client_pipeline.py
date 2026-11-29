@@ -25,7 +25,9 @@ from facetrust.core.types import (
 )
 
 
-def _make_sample_detection(origin_x: int = 20, origin_y: int = 20, size: int = 100) -> FaceDetection:
+def _make_sample_detection(
+    origin_x: int = 20, origin_y: int = 20, size: int = 100
+) -> FaceDetection:
     return FaceDetection(
         bbox=BoundingBox(origin_x=origin_x, origin_y=origin_y, width=size, height=size),
         confidence=0.98,
@@ -66,7 +68,9 @@ class StubAntiSpoofer(BaseAntiSpoofer):
     def check_liveness(self, image_bgr: np.ndarray, bbox: BoundingBox) -> LivenessResult:
         self.calls += 1
         if int(image_bgr[0, 0, 0]) == self.spoof_marker:
-            return LivenessResult(is_real=False, confidence=0.12, label="Spoof", attack_type="print")
+            return LivenessResult(
+                is_real=False, confidence=0.12, label="Spoof", attack_type="print"
+            )
         return LivenessResult(is_real=True, confidence=0.95, label="Real")
 
 

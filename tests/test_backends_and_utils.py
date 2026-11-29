@@ -15,10 +15,9 @@ from facetrust.backends.antispoof.minifasnet import MiniFASNetAntiSpoofer
 from facetrust.backends.base import BaseDetector
 from facetrust.backends.storage.langchain import LangChainVectorStoreAdapter
 from facetrust.backends.storage.memory import MemoryStorage
-from facetrust.core.exceptions import ImageDecodeError, ModelDownloadError
+from facetrust.core.exceptions import ModelDownloadError
 from facetrust.core.types import BoundingBox, FaceDetection, FacialKeypoints, Point2D
 from facetrust.utils.downloader import MODEL_METADATA, ModelManager, compute_sha256
-from facetrust.utils.image import ImageCodec
 
 
 def test_memory_storage_multi_template_and_management():
@@ -127,37 +126,6 @@ def test_detector_selection_strategies():
     assert det.detect_best(dummy, strategy="confidence").confidence == 0.99
     assert det.detect_best(dummy, strategy="largest").bbox.width == 100
     assert det.detect_best(dummy, strategy="prominent").bbox.width == 100
-
-
-def test_image_codec_rgb_and_url_and_errors():
-    # RGB array converted properly to BGR
-    rgb = np.zeros((10, 10, 3), dtype=np.uint8)
-    rgb[:, :, 0] = 255  # Pure Red in RGB
-    bgr = ImageCodec.to_bgr(rgb, color_format="rgb")
-    assert bgr[0, 0, 2] == 255 and bgr[0, 0, 0] == 0
-
-    with pytest.raises(ImageDecodeError):
-        ImageCodec.to_bgr(b"not_an_image_payload")
-
-    # Mock URL fetch returning PNG bytes
-    png_b64 = ImageCodec.to_base64(bgr, format=".png")
-    import base64
-
-    png_bytes = base64.b64decode(png_b64)
-
-    class FakeResp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def read(self):
-            return png_bytes
-
-    with patch("facetrust.utils.image.urllib.request.urlopen", return_value=FakeResp()):
-        loaded = ImageCodec.to_bgr("https://example.com/face.png")
-        assert loaded.shape == (10, 10, 3)
 
 
 def test_langchain_distance_to_similarity_conversion():
