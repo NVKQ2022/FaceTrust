@@ -3,7 +3,7 @@ Configuration settings for FaceTrust client and pipeline components.
 """
 
 from pathlib import Path
-from typing import Optional, Union
+from typing import Literal, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -26,6 +26,12 @@ class FaceTrustConfig(BaseModel):
     liveness_threshold: float = Field(default=0.60, ge=0.0, le=1.0)
     detection_confidence: float = Field(default=0.50, ge=0.0, le=1.0)
     enable_liveness: bool = True
+    liveness_mode: Literal["both", "probe_only", "reference_only", "none"] = "both"
+
+    # Face selection & optional quality gates (0 = disabled)
+    face_selection_strategy: Literal["prominent", "largest", "confidence"] = "prominent"
+    min_face_size: int = Field(default=0, ge=0)
+    min_blur_score: float = Field(default=0.0, ge=0.0)
 
     # Cache directory for model weights
     cache_dir: Optional[Union[str, Path]] = None
