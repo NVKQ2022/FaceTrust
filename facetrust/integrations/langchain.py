@@ -41,9 +41,12 @@ except ImportError:
             self.metadata = metadata or {}
 
 
+from facetrust.backends.storage.langchain import (
+    insert_vectors_into_store,
+    search_vectorstore_by_vector,
+)
 from facetrust.core.client import FaceTrust
 from facetrust.core.types import MatchResult
-from facetrust.utils.image import ImageCodec
 
 
 class FaceTrustEmbeddings(_LangChainEmbeddings):
@@ -106,10 +109,12 @@ class FaceVectorStore(_LangChainVectorStore):
         self,
         vectorstore: Any,
         facetrust: Optional[FaceTrust] = None,
+        score_is_distance: bool = False,
         **kwargs,
     ):
         self.vectorstore = vectorstore
         self._auth = facetrust or FaceTrust(**kwargs)
+        self.score_is_distance = score_is_distance
 
     # --- Overridden LangChain VectorStore Core Methods ---
 
@@ -174,25 +179,13 @@ class FaceVectorStore(_LangChainVectorStore):
                 "embedding_dim": len(emb),
             })
 
-        # Add precomputed vectors to underlying vector store
-        if hasattr(self.vectorstore, "add_embeddings"):
-            text_embeddings = list(zip(texts, embeddings))
-            self.vectorstore.add_embeddings(
-                text_embeddings=text_embeddings,
-                metadatas=metadatas,
-                ids=doc_ids,
-            )
-        elif hasattr(self.vectorstore, "add_texts"):
-            try:
-                self.vectorstore.add_texts(
-                    texts=texts,
-                    metadatas=metadatas,
-                    embeddings=embeddings,
-                    ids=doc_ids,
-                )
-            except (TypeError, NotImplementedError):
-                self.vectorstore.add_texts(texts=texts, metadatas=metadatas, ids=doc_ids)
-
+        insert_vectors_into_store(
+            vectorstore=self.vectorstore,
+            texts=texts,
+            embeddings=embeddings,
+            metadatas=metadatas,
+            ids=doc_ids,
+        )
         return doc_ids
 
     def similarity_search_by_face(
@@ -207,32 +200,10 @@ class FaceVectorStore(_LangChainVectorStore):
         Returns top-k MatchResult instances exceeding the threshold.
         """
         emb = self._auth.get_embedding(probe_image, require_liveness=require_liveness)
-        emb_list = emb.tolist()
-        matches: List[MatchResult] = []
-
-        if hasattr(self.vectorstore, "similarity_search_by_vector_with_relevance_scores"):
-            results = self.vectorstore.similarity_search_by_vector_with_relevance_scores(
-                emb_list, k=k
-            )
-            for rank_idx, (doc, score) in enumerate(results, start=1):
-                score_f = float(score)
-                if score_f >= threshold:
-                    identity_id = doc.metadata.get("identity_id") or doc.page_content.replace(
-                        "biometric_identity:", ""
-                    )
-                    matches.append(
-                        MatchResult(
-                            identity_id=identity_id,
-                            similarity=round(score_f, 4),
-                            rank=rank_idx,
-                        )
-                    )
-            return matches
-
-        # Fallback to similarity_search_by_vector
-        docs = self.similarity_search_by_vector(emb_list, k=k)
-        for rank_idx, doc in enumerate(docs, start=1):
-            identity_id = getattr(doc, "metadata", {}).get("identity_id", "unknown")
-            matches.append(MatchResult(identity_id=identity_id, similarity=1.0, rank=rank_idx))
-
-        return matches
+        return search_vectorstore_by_vector(
+            vectorstore=self.vectorstore,
+            emb_list=emb.tolist(),
+            top_k=k,
+            threshold=threshold,
+            score_is_distance=self.score_is_distance,
+        )

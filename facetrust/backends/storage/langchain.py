@@ -4,12 +4,123 @@ providers (Pinecone, Qdrant, Chroma, Milvus, Weaviate, FAISS, pgvector, Redis, O
 by leveraging existing LangChain VectorStore instances.
 """
 
-from typing import Any, List, Optional
+import logging
+from typing import Any, Iterable, List, Optional, Tuple
 import numpy as np
 
 from facetrust.backends.base.storage import BaseStorage
 from facetrust.core.registry import ModelRegistry
 from facetrust.core.types import MatchResult
+
+logger = logging.getLogger("facetrust.storage.langchain")
+
+
+def extract_identity_id(doc: Any) -> str:
+    """Extracts the FaceTrust identity_id from a LangChain Document."""
+    metadata = getattr(doc, "metadata", {}) or {}
+    if metadata.get("identity_id"):
+        return str(metadata["identity_id"])
+    content = getattr(doc, "page_content", "") or ""
+    if content.startswith("biometric_identity:"):
+        return content.replace("biometric_identity:", "", 1)
+    return "unknown"
+
+
+def insert_vectors_into_store(
+    vectorstore: Any,
+    texts: List[str],
+    embeddings: List[List[float]],
+    metadatas: List[dict],
+    ids: List[str],
+) -> None:
+    """Inserts precomputed biometric vectors into any LangChain VectorStore."""
+    if hasattr(vectorstore, "add_embeddings"):
+        try:
+            vectorstore.add_embeddings(
+                text_embeddings=list(zip(texts, embeddings)),
+                metadatas=metadatas,
+                ids=ids,
+            )
+            return
+        except (TypeError, NotImplementedError):
+            pass
+
+    if hasattr(vectorstore, "add_texts"):
+        try:
+            vectorstore.add_texts(
+                texts=texts,
+                metadatas=metadatas,
+                embeddings=embeddings,
+                ids=ids,
+            )
+            return
+        except (TypeError, NotImplementedError):
+            pass
+
+        vectorstore.add_texts(texts=texts, metadatas=metadatas, ids=ids)
+        return
+
+    raise NotImplementedError(
+        f"VectorStore {type(vectorstore).__name__} supports neither add_embeddings nor add_texts."
+    )
+
+
+def search_vectorstore_by_vector(
+    vectorstore: Any,
+    emb_list: List[float],
+    top_k: int = 1,
+    threshold: float = 0.40,
+    score_is_distance: bool = False,
+) -> List[MatchResult]:
+    """
+    Shared similarity search across LangChain VectorStore scoring variants.
+    Converts distance metrics to cosine-compatible similarity when `score_is_distance=True`.
+    """
+
+    def _to_similarity(raw_score: float) -> float:
+        if score_is_distance:
+            # L2 distance on unit-normalized vectors: sim = 1 - (d^2 / 2)
+            return max(-1.0, min(1.0, 1.0 - (raw_score * raw_score) / 2.0))
+        return raw_score
+
+    def _format_scored(results: Iterable[Tuple[Any, float]], already_relevance: bool) -> List[MatchResult]:
+        matches: List[MatchResult] = []
+        for rank_idx, (doc, raw_score) in enumerate(results, start=1):
+            sim = float(raw_score) if already_relevance else _to_similarity(float(raw_score))
+            if sim >= threshold:
+                matches.append(
+                    MatchResult(
+                        identity_id=extract_identity_id(doc),
+                        similarity=round(sim, 4),
+                        rank=rank_idx,
+                    )
+                )
+        return matches
+
+    if hasattr(vectorstore, "similarity_search_by_vector_with_relevance_scores"):
+        scored = vectorstore.similarity_search_by_vector_with_relevance_scores(emb_list, k=top_k)
+        return _format_scored(scored, already_relevance=True)
+
+    if hasattr(vectorstore, "similarity_search_by_vector_with_score"):
+        scored = vectorstore.similarity_search_by_vector_with_score(emb_list, k=top_k)
+        return _format_scored(scored, already_relevance=False)
+
+    if hasattr(vectorstore, "similarity_search_by_vector"):
+        logger.warning(
+            "VectorStore %s does not expose scored vector search; returning unscored top_k results.",
+            type(vectorstore).__name__,
+        )
+        docs = vectorstore.similarity_search_by_vector(emb_list, k=top_k)
+        return [
+            MatchResult(
+                identity_id=extract_identity_id(doc),
+                similarity=1.0,
+                rank=rank_idx,
+            )
+            for rank_idx, doc in enumerate(docs, start=1)
+        ]
+
+    return []
 
 
 @ModelRegistry.register_storage("langchain")
@@ -17,70 +128,28 @@ class LangChainVectorStoreAdapter(BaseStorage):
     """
     Adapter pattern mapping FaceTrust 512-D biometric face embeddings
     into any LangChain VectorStore implementation.
-
-    Usage:
-        >>> from langchain_community.vectorstores import Qdrant # or Chroma, Pinecone, FAISS
-        >>> qdrant_store = Qdrant(...)
-        >>> auth = FaceTrust(storage=qdrant_store)  # Auto-wrapped!
     """
 
-    def __init__(self, vectorstore: Any, **kwargs):
-        """
-        Args:
-            vectorstore: Any LangChain VectorStore instance.
-        """
+    def __init__(self, vectorstore: Any, score_is_distance: bool = False, **kwargs):
         self.vectorstore = vectorstore
+        self.score_is_distance = score_is_distance
 
     def enroll(self, identity_id: str, embedding: np.ndarray) -> None:
-        """
-        Enrolls an identity embedding into the underlying LangChain vector store.
-        """
         emb_list = np.asarray(embedding, dtype=np.float32).flatten().tolist()
-        metadata = {"identity_id": str(identity_id), "type": "facetrust_biometric"}
-        text_content = f"biometric_identity:{identity_id}"
         doc_id = str(identity_id)
-
-        # 1. Check for add_embeddings (direct pre-computed vectors)
-        if hasattr(self.vectorstore, "add_embeddings"):
-            try:
-                self.vectorstore.add_embeddings(
-                    text_embeddings=[(text_content, emb_list)],
-                    metadatas=[metadata],
-                    ids=[doc_id],
-                )
-                return
-            except (TypeError, NotImplementedError):
-                pass
-
-        # 2. Check for add_texts with embeddings parameter
-        if hasattr(self.vectorstore, "add_texts"):
-            try:
-                self.vectorstore.add_texts(
-                    texts=[text_content],
-                    metadatas=[metadata],
-                    embeddings=[emb_list],
-                    ids=[doc_id],
-                )
-                return
-            except (TypeError, NotImplementedError):
-                pass
-
-            # 3. Fallback: add_texts standard call
-            self.vectorstore.add_texts(
-                texts=[text_content],
-                metadatas=[metadata],
-                ids=[doc_id],
-            )
+        metadata = {"identity_id": doc_id, "type": "facetrust_biometric"}
+        insert_vectors_into_store(
+            vectorstore=self.vectorstore,
+            texts=[f"biometric_identity:{doc_id}"],
+            embeddings=[emb_list],
+            metadatas=[metadata],
+            ids=[doc_id],
+        )
 
     def get(self, identity_id: str) -> Optional[np.ndarray]:
-        """
-        LangChain VectorStore implementations typically do not expose
-        universal get_by_id across all 50+ backends.
-        """
         return None
 
     def delete(self, identity_id: str) -> bool:
-        """Deletes an identity from the vector store if supported."""
         if hasattr(self.vectorstore, "delete"):
             try:
                 self.vectorstore.delete(ids=[str(identity_id)])
@@ -95,70 +164,14 @@ class LangChainVectorStoreAdapter(BaseStorage):
         top_k: int = 1,
         threshold: float = 0.40,
     ) -> List[MatchResult]:
-        """
-        Performs vector similarity search against the LangChain store using
-        the 512-D ArcFace query vector.
-        """
         emb_list = np.asarray(query_embedding, dtype=np.float32).flatten().tolist()
-        matches: List[MatchResult] = []
-
-        # 1. Best: similarity_search_by_vector_with_relevance_scores
-        if hasattr(self.vectorstore, "similarity_search_by_vector_with_relevance_scores"):
-            results = self.vectorstore.similarity_search_by_vector_with_relevance_scores(
-                emb_list, k=top_k
-            )
-            for rank_idx, (doc, score) in enumerate(results, start=1):
-                score_f = float(score)
-                if score_f >= threshold:
-                    identity_id = doc.metadata.get("identity_id") or doc.page_content.replace(
-                        "biometric_identity:", ""
-                    )
-                    matches.append(
-                        MatchResult(
-                            identity_id=identity_id,
-                            similarity=round(score_f, 4),
-                            rank=rank_idx,
-                        )
-                    )
-            return matches
-
-        # 2. Fallback: similarity_search_by_vector_with_score
-        if hasattr(self.vectorstore, "similarity_search_by_vector_with_score"):
-            results = self.vectorstore.similarity_search_by_vector_with_score(
-                emb_list, k=top_k
-            )
-            for rank_idx, (doc, score) in enumerate(results, start=1):
-                score_f = float(score)
-                if score_f >= threshold:
-                    identity_id = doc.metadata.get("identity_id") or doc.page_content.replace(
-                        "biometric_identity:", ""
-                    )
-                    matches.append(
-                        MatchResult(
-                            identity_id=identity_id,
-                            similarity=round(score_f, 4),
-                            rank=rank_idx,
-                        )
-                    )
-            return matches
-
-        # 3. Fallback: similarity_search_by_vector (unscored)
-        if hasattr(self.vectorstore, "similarity_search_by_vector"):
-            docs = self.vectorstore.similarity_search_by_vector(emb_list, k=top_k)
-            for rank_idx, doc in enumerate(docs, start=1):
-                identity_id = doc.metadata.get("identity_id") or doc.page_content.replace(
-                    "biometric_identity:", ""
-                )
-                matches.append(
-                    MatchResult(
-                        identity_id=identity_id,
-                        similarity=1.0,
-                        rank=rank_idx,
-                    )
-                )
-            return matches
-
-        return []
+        return search_vectorstore_by_vector(
+            vectorstore=self.vectorstore,
+            emb_list=emb_list,
+            top_k=top_k,
+            threshold=threshold,
+            score_is_distance=self.score_is_distance,
+        )
 
     def count(self) -> int:
         if hasattr(self.vectorstore, "__len__"):
