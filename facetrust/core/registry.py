@@ -3,7 +3,8 @@ Dynamic Plugin & Model Registry supporting runtime discovery, custom registratio
 and Dependency Injection for all FaceTrust sub-backends.
 """
 
-from typing import Any, Callable, Dict, Optional, Type, Union
+import inspect
+from typing import Any, Callable, Dict, Optional, Type, TypeVar, Union
 from facetrust.backends.base import (
     BaseAligner,
     BaseAntiSpoofer,
@@ -11,6 +12,8 @@ from facetrust.backends.base import (
     BaseEmbedder,
     BaseStorage,
 )
+
+T = TypeVar("T")
 
 
 class ModelRegistry:
@@ -22,68 +25,85 @@ class ModelRegistry:
     _embedders: Dict[str, Type[BaseEmbedder]] = {}
     _storages: Dict[str, Type[BaseStorage]] = {}
 
-    # --- Decorator Registrars ---
+    # --- Internal Helpers ---
 
     @classmethod
-    def register_detector(cls, name: str) -> Callable[[Type[BaseDetector]], Type[BaseDetector]]:
-        def decorator(subclass: Type[BaseDetector]) -> Type[BaseDetector]:
-            cls._detectors[name.lower()] = subclass
+    def _register(
+        cls, store: Dict[str, Type[T]], name: str
+    ) -> Callable[[Type[T]], Type[T]]:
+        def decorator(subclass: Type[T]) -> Type[T]:
+            store[name.lower()] = subclass
             return subclass
-        return decorator
 
-    @classmethod
-    def register_antispoof(cls, name: str) -> Callable[[Type[BaseAntiSpoofer]], Type[BaseAntiSpoofer]]:
-        def decorator(subclass: Type[BaseAntiSpoofer]) -> Type[BaseAntiSpoofer]:
-            cls._antispoofers[name.lower()] = subclass
-            return subclass
         return decorator
-
-    @classmethod
-    def register_aligner(cls, name: str) -> Callable[[Type[BaseAligner]], Type[BaseAligner]]:
-        def decorator(subclass: Type[BaseAligner]) -> Type[BaseAligner]:
-            cls._aligners[name.lower()] = subclass
-            return subclass
-        return decorator
-
-    @classmethod
-    def register_embedder(cls, name: str) -> Callable[[Type[BaseEmbedder]], Type[BaseEmbedder]]:
-        def decorator(subclass: Type[BaseEmbedder]) -> Type[BaseEmbedder]:
-            cls._embedders[name.lower()] = subclass
-            return subclass
-        return decorator
-
-    @classmethod
-    def register_storage(cls, name: str) -> Callable[[Type[BaseStorage]], Type[BaseStorage]]:
-        def decorator(subclass: Type[BaseStorage]) -> Type[BaseStorage]:
-            cls._storages[name.lower()] = subclass
-            return subclass
-        return decorator
-
-    # --- Factory Creators (Support both Name Strings & Custom Instance DI) ---
 
     @classmethod
     def _instantiate(cls, target_cls: Type[Any], **kwargs: Any) -> Any:
         try:
             return target_cls(**kwargs)
         except TypeError:
-            import inspect
             sig = inspect.signature(target_cls.__init__)
             valid = set(sig.parameters.keys())
             filtered = {k: v for k, v in kwargs.items() if k in valid}
             return target_cls(**filtered)
 
     @classmethod
-    def create_detector(
+    def _create(
         cls,
-        target: Union[str, BaseDetector],
+        store: Dict[str, Type[T]],
+        target: Union[str, T],
+        base_cls: Type[T],
+        label: str,
         **kwargs: Any,
-    ) -> BaseDetector:
-        if isinstance(target, BaseDetector):
+    ) -> T:
+        if isinstance(target, base_cls):
             return target
         name = target.lower()
-        if name not in cls._detectors:
-            raise KeyError(f"Detector '{name}' not found. Available: {list(cls._detectors.keys())}")
-        return cls._instantiate(cls._detectors[name], **kwargs)
+        if name not in store:
+            raise KeyError(
+                f"{label} '{name}' not found. Available: {list(store.keys())}"
+            )
+        return cls._instantiate(store[name], **kwargs)
+
+    # --- Decorator Registrars ---
+
+    @classmethod
+    def register_detector(
+        cls, name: str
+    ) -> Callable[[Type[BaseDetector]], Type[BaseDetector]]:
+        return cls._register(cls._detectors, name)
+
+    @classmethod
+    def register_antispoof(
+        cls, name: str
+    ) -> Callable[[Type[BaseAntiSpoofer]], Type[BaseAntiSpoofer]]:
+        return cls._register(cls._antispoofers, name)
+
+    @classmethod
+    def register_aligner(
+        cls, name: str
+    ) -> Callable[[Type[BaseAligner]], Type[BaseAligner]]:
+        return cls._register(cls._aligners, name)
+
+    @classmethod
+    def register_embedder(
+        cls, name: str
+    ) -> Callable[[Type[BaseEmbedder]], Type[BaseEmbedder]]:
+        return cls._register(cls._embedders, name)
+
+    @classmethod
+    def register_storage(
+        cls, name: str
+    ) -> Callable[[Type[BaseStorage]], Type[BaseStorage]]:
+        return cls._register(cls._storages, name)
+
+    # --- Factory Creators (Support both Name Strings & Custom Instance DI) ---
+
+    @classmethod
+    def create_detector(
+        cls, target: Union[str, BaseDetector], **kwargs: Any
+    ) -> BaseDetector:
+        return cls._create(cls._detectors, target, BaseDetector, "Detector", **kwargs)
 
     @classmethod
     def create_antispoof(
@@ -93,44 +113,25 @@ class ModelRegistry:
     ) -> Optional[BaseAntiSpoofer]:
         if target is None:
             return None
-        if isinstance(target, BaseAntiSpoofer):
-            return target
-        name = target.lower()
-        if name not in cls._antispoofers:
-            raise KeyError(f"Anti-spoofer '{name}' not found. Available: {list(cls._antispoofers.keys())}")
-        return cls._instantiate(cls._antispoofers[name], **kwargs)
+        return cls._create(
+            cls._antispoofers, target, BaseAntiSpoofer, "Anti-spoofer", **kwargs
+        )
 
     @classmethod
     def create_aligner(
-        cls,
-        target: Union[str, BaseAligner],
-        **kwargs: Any,
+        cls, target: Union[str, BaseAligner], **kwargs: Any
     ) -> BaseAligner:
-        if isinstance(target, BaseAligner):
-            return target
-        name = target.lower()
-        if name not in cls._aligners:
-            raise KeyError(f"Aligner '{name}' not found. Available: {list(cls._aligners.keys())}")
-        return cls._instantiate(cls._aligners[name], **kwargs)
+        return cls._create(cls._aligners, target, BaseAligner, "Aligner", **kwargs)
 
     @classmethod
     def create_embedder(
-        cls,
-        target: Union[str, BaseEmbedder],
-        **kwargs: Any,
+        cls, target: Union[str, BaseEmbedder], **kwargs: Any
     ) -> BaseEmbedder:
-        if isinstance(target, BaseEmbedder):
-            return target
-        name = target.lower()
-        if name not in cls._embedders:
-            raise KeyError(f"Embedder '{name}' not found. Available: {list(cls._embedders.keys())}")
-        return cls._instantiate(cls._embedders[name], **kwargs)
+        return cls._create(cls._embedders, target, BaseEmbedder, "Embedder", **kwargs)
 
     @classmethod
     def create_storage(
-        cls,
-        target: Union[str, BaseStorage, Any],
-        **kwargs: Any,
+        cls, target: Union[str, BaseStorage, Any], **kwargs: Any
     ) -> BaseStorage:
         if isinstance(target, BaseStorage):
             return target
@@ -140,15 +141,16 @@ class ModelRegistry:
             target, "similarity_search_by_vector_with_relevance_scores"
         ):
             from facetrust.backends.storage.langchain import LangChainVectorStoreAdapter
+
             return LangChainVectorStoreAdapter(target, **kwargs)
 
         if isinstance(target, str):
-            name = target.lower()
-            if name not in cls._storages:
-                raise KeyError(f"Storage '{name}' not found. Available: {list(cls._storages.keys())}")
-            return cls._instantiate(cls._storages[name], **kwargs)
+            return cls._create(cls._storages, target, BaseStorage, "Storage", **kwargs)
 
-        raise TypeError(f"Invalid storage target: {type(target)}. Expected BaseStorage or LangChain VectorStore.")
+        raise TypeError(
+            f"Invalid storage target: {type(target)}. "
+            "Expected BaseStorage or LangChain VectorStore."
+        )
 
     @classmethod
     def list_available(cls) -> Dict[str, list]:
