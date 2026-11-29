@@ -36,14 +36,18 @@ class ImageCodec:
         if isinstance(image_input, np.ndarray):
             fmt = color_format.lower()
             if fmt not in ("bgr", "rgb"):
-                raise ValueError(f"Unsupported color_format '{color_format}'; expected 'bgr' or 'rgb'.")
+                raise ValueError(
+                    f"Unsupported color_format '{color_format}'; expected 'bgr' or 'rgb'."
+                )
 
             if image_input.ndim == 2:
                 return cv2.cvtColor(image_input, cv2.COLOR_GRAY2BGR)
             if image_input.ndim == 3:
                 channels = image_input.shape[2]
                 if channels == 3:
-                    return cv2.cvtColor(image_input, cv2.COLOR_RGB2BGR) if fmt == "rgb" else image_input
+                    if fmt == "rgb":
+                        return cv2.cvtColor(image_input, cv2.COLOR_RGB2BGR)
+                    return image_input
                 if channels == 4:
                     code = cv2.COLOR_RGBA2BGR if fmt == "rgb" else cv2.COLOR_BGRA2BGR
                     return cv2.cvtColor(image_input, code)

@@ -129,7 +129,12 @@ class ModelManager:
         if cache_dir is None and not os.getenv("FACETRUST_MODELS_DIR"):
             local_fallback = Path("models") / meta["filename"]
             if local_fallback.exists() and local_fallback.stat().st_size > 0:
-                if not verify_checksum or not strict or cls.verify_integrity(local_fallback, expected_sha256):
+                valid = (
+                    not verify_checksum
+                    or not strict
+                    or cls.verify_integrity(local_fallback, expected_sha256)
+                )
+                if valid:
                     return local_fallback.resolve()
 
         cls._download(meta, target_dir, target_path, verify_checksum=verify_checksum)

@@ -70,7 +70,10 @@ class MiniFASNetAntiSpoofer(BaseAntiSpoofer):
 
         patch = image_bgr[y1:y2 + 1, x1:x2 + 1]
         if patch.size == 0 or patch.shape[0] < 2 or patch.shape[1] < 2:
-            patch = image_bgr[max(0, bbox.y1):min(src_h, bbox.y2), max(0, bbox.x1):min(src_w, bbox.x2)]
+            patch = image_bgr[
+                max(0, bbox.y1) : min(src_h, bbox.y2),
+                max(0, bbox.x1) : min(src_w, bbox.x2),
+            ]
 
         return cv2.resize(patch, self.target_size, interpolation=cv2.INTER_AREA)
 

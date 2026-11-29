@@ -48,7 +48,8 @@ class BaseDetector(ABC):
         if mode == "prominent":
             return max(faces, key=lambda f: (f.bbox.width * f.bbox.height) * f.confidence)
         raise ValueError(
-            f"Unknown face selection strategy '{strategy}'. Expected 'prominent', 'largest', or 'confidence'."
+            f"Unknown face selection strategy '{strategy}'. "
+            "Expected 'prominent', 'largest', or 'confidence'."
         )
 
     def close(self) -> None:

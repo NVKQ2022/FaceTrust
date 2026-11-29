@@ -32,7 +32,9 @@ class ArcFaceMobileEmbedder(BaseEmbedder):
             self.model_path = Path(model_path)
         else:
             resolved_cache = Path(cache_dir) if cache_dir else None
-            self.model_path = ModelManager.get_model_path("arcface_mobile", cache_dir=resolved_cache)
+            self.model_path = ModelManager.get_model_path(
+                "arcface_mobile", cache_dir=resolved_cache
+            )
 
         self.session, self.input_name = create_ort_session(
             self.model_path, device=self.device, device_id=device_id
