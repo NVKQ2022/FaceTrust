@@ -25,15 +25,31 @@ class BaseDetector(ABC):
         """
         pass
 
-    def detect_best(self, image_bgr: np.ndarray) -> Optional[FaceDetection]:
+    def detect_best(
+        self,
+        image_bgr: np.ndarray,
+        strategy: str = "prominent",
+    ) -> Optional[FaceDetection]:
         """
-        Convenience method: returns the most prominent / highest-confidence face.
+        Convenience method: returns the primary face according to `strategy`:
+        - "prominent": maximizes bounding box area * detection confidence
+        - "largest": maximizes bounding box area
+        - "confidence": maximizes detection confidence
         """
         faces = self.detect(image_bgr)
         if not faces:
             return None
-        # Rank by area * confidence
-        return max(faces, key=lambda f: (f.bbox.width * f.bbox.height) * f.confidence)
+
+        mode = strategy.lower()
+        if mode == "largest":
+            return max(faces, key=lambda f: f.bbox.width * f.bbox.height)
+        if mode == "confidence":
+            return max(faces, key=lambda f: f.confidence)
+        if mode == "prominent":
+            return max(faces, key=lambda f: (f.bbox.width * f.bbox.height) * f.confidence)
+        raise ValueError(
+            f"Unknown face selection strategy '{strategy}'. Expected 'prominent', 'largest', or 'confidence'."
+        )
 
     def close(self) -> None:
         """Release underlying inference resources."""
