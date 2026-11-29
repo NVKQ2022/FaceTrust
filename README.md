@@ -187,14 +187,32 @@ async def verify_faces(
     id_bytes = await id_card.read()
     selfie_bytes = await selfie.read()
 
-    # Non-blocking async verification
-    result = await auth.a_verify(id_bytes, selfie_bytes)
+    # Non-blocking async eKYC verification (check liveness on live selfie only)
+    result = await auth.a_verify(selfie_bytes, id_bytes, liveness_mode="probe_only")
     return {
         "trusted": result.is_trusted,
         "match": result.is_match,
         "similarity": result.similarity,
         "status": result.status,
     }
+```
+
+---
+
+## 💻 Command-Line Interface (CLI)
+
+```bash
+# Show package info and registered model plugins
+facetrust info
+
+# Pre-download and verify SHA-256 checksums for all model weights (ideal for Docker builds)
+facetrust prefetch
+
+# Run 1:1 verification (probe selfie vs reference ID)
+facetrust verify live_selfie.jpg id_card.jpg --liveness-mode probe_only --json
+
+# Check standalone liveness score
+facetrust liveness selfie.jpg
 ```
 
 ---
