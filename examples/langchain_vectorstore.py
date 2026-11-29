@@ -3,8 +3,6 @@ Example: Using FaceTrust directly inside LangChain VectorStores
 (Chroma, Qdrant, Pinecone, FAISS, Milvus, pgvector).
 """
 
-from facetrust import FaceTrust, FaceTrustEmbeddings
-
 
 def main():
     print("--- FaceTrust + LangChain Native Integration Demo ---")
@@ -13,6 +11,7 @@ def main():
     # Pattern 1: Reuse LangChain's own VectorStore directly via FaceTrustEmbeddings
     # =========================================================================
     # from langchain_community.vectorstores import Chroma
+    # from facetrust import FaceTrustEmbeddings
     #
     # db = Chroma(
     #     collection_name="employee_faces",
@@ -25,6 +24,8 @@ def main():
     # =========================================================================
     # Pattern 2: Plug any existing LangChain VectorStore into FaceTrust(storage=...)
     # =========================================================================
+    # from facetrust import FaceTrust
+    #
     # auth = FaceTrust(storage=db)
     # auth.enroll("emp_001", "id_alice.jpg")
     # matches = auth.identify("security_cam_capture.jpg", top_k=1, threshold=0.40)
