@@ -66,6 +66,9 @@ all = [
     "langchain-core>=0.1.0",
 ]
 
+[project.scripts]
+facetrust = "facetrust.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/NVKQ2022/FaceTrust"
 Documentation = "https://github.com/NVKQ2022/FaceTrust#readme"
