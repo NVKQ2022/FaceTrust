@@ -10,7 +10,7 @@ All notable changes to **FaceTrust** are documented in this file.
 - **Domain Exception Hierarchy**: `FaceTrustError`, `NoFaceDetectedError`, `SpoofAttackError`, `QualityCheckError`, `ImageDecodeError`, and `ModelDownloadError` (backward-compatible with `ValueError` / `RuntimeError`).
 - **eKYC & Production Features**: Asymmetric `liveness_mode` (`"both"`, `"probe_only"`, `"reference_only"`, `"none"`), minimum face size & Laplacian blur quality gates, face selection strategies (`"prominent"`, `"largest"`, `"confidence"`), and true batched tensor inference in `get_embeddings_batch`.
 - **Full Async API**: Non-blocking `a_verify`, `a_enroll`, `a_identify`, `a_check_liveness`, and `a_get_embedding`.
-- **LangChain Native Integration**: `FaceTrustEmbeddings`, `FaceVectorStore`, and `LangChainVectorStoreAdapter` with optional distance-to-similarity normalization.
+- **LangChain Native Integration**: `FaceTrustEmbeddings` (direct LangChain `Embeddings` override) and `LangChainVectorStoreAdapter` with optional distance-to-similarity normalization.
 - **Multi-Template Gallery**: Thread-safe `MemoryStorage` supporting multiple facial templates per identity.
 - **CLI & CI**: `facetrust` CLI (`info`, `prefetch`, `verify`, `liveness`) and GitHub Actions CI matrix across Python 3.9–3.12.
 

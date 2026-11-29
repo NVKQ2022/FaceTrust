@@ -100,12 +100,10 @@ class CustomArcFace(BaseEmbedder):
     ...
 ```
 
-### 3.3 Adapter Pattern & Native Overrides (`LangChain`)
-FaceTrust provides two integration levels with LangChain:
-1. **Adapter**: Auto-wraps existing `VectorStore` instances via `LangChainVectorStoreAdapter`.
-2. **Native Overrides**:
-   - `FaceTrustEmbeddings`: Overrides LangChain `Embeddings` (`embed_documents`, `embed_query`).
-   - `FaceVectorStore`: Overrides LangChain `VectorStore` (`add_texts`, `similarity_search`, `similarity_search_by_vector`) with face-native operations (`add_faces`, `similarity_search_by_face`).
+### 3.3 LangChain Ecosystem Bridge
+FaceTrust connects with 50+ vector stores with minimal boilerplate:
+1. **Native `Embeddings` Override (`FaceTrustEmbeddings`)**: Implements LangChain's `Embeddings` (`embed_documents`, `embed_query`) so developers can reuse any vendor `VectorStore` (`Chroma`, `Qdrant`, `FAISS`, `Pinecone`) directly.
+2. **Storage Adapter (`LangChainVectorStoreAdapter`)**: Auto-wraps any passed LangChain `VectorStore` into `FaceTrust(storage=db)`.
 
 ---
 

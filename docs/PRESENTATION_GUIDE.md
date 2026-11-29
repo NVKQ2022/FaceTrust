@@ -74,7 +74,7 @@ This guide is designed to help you confidently present the **FaceTrust Biometric
 > **Your Answer**:
 > *"For small galleries (up to thousands of faces), our built-in in-memory gallery performs vectorized matrix multiplications in NumPy within milliseconds.*
 > 
-> *For enterprise scale (millions of faces), we integrated LangChain's vector database ecosystem (`LangChainVectorStoreAdapter`, `FaceTrustEmbeddings`, and `FaceVectorStore`). This delegates approximate nearest neighbor (ANN) search to production HNSW / IVF indexes in Qdrant, Pinecone, Milvus, Chroma, or FAISS, achieving sub-10ms search latencies across massive databases."*
+> *For enterprise scale (millions of faces), we integrated LangChain's vector database ecosystem via `FaceTrustEmbeddings` and `LangChainVectorStoreAdapter`. This delegates approximate nearest neighbor (ANN) search to production HNSW / IVF indexes in Qdrant, Pinecone, Milvus, Chroma, or FAISS, achieving sub-10ms search latencies across massive databases."*
 
 ---
 

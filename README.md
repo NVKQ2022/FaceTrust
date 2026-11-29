@@ -118,47 +118,31 @@ for match in matches:
 
 ## 🦜🔗 LangChain Native Integration (50+ Vector Store Backends)
 
-FaceTrust provides **direct overrides** of LangChain's core contracts (`Embeddings` and `VectorStore`). You can use any vendor vector database (Chroma, Qdrant, Pinecone, FAISS, Milvus, Weaviate, pgvector) straight with ArcFace 512-D biometrics.
+FaceTrust integrates directly with LangChain's `Embeddings` interface so you can reuse **any** vendor vector database (Chroma, Qdrant, Pinecone, FAISS, Milvus, Weaviate, pgvector) natively without learning a new vector store API.
 
 ```bash
 pip install facetrust[langchain]
 ```
 
-### Pattern 1: Straight LangChain `Embeddings` Override
-Pass `FaceTrustEmbeddings` directly to **any** LangChain vector store:
+### Pattern 1: Reuse LangChain VectorStores Directly (`FaceTrustEmbeddings`)
+Pass `FaceTrustEmbeddings()` straight into any LangChain vector store:
 
 ```python
 from langchain_community.vectorstores import Chroma
 from facetrust import FaceTrustEmbeddings
 
-# Initialize vendor store straight with FaceTrust 512-D ArcFace embeddings
 db = Chroma(
     collection_name="employee_faces",
-    embedding_function=FaceTrustEmbeddings(),
+    embedding_function=FaceTrustEmbeddings(require_liveness=True),
     persist_directory="./chroma_db",
 )
+
+# Standard LangChain methods work directly on face image paths / URLs / Base64!
+db.add_texts(texts=["alice.jpg", "bob.jpg"], ids=["alice", "bob"])
+results = db.similarity_search_with_relevance_scores("probe.jpg", k=1)
 ```
 
-### Pattern 2: Straight `FaceVectorStore` Override
-Wrap any vendor vector store into `FaceVectorStore` for face-native enrollment and probe matching:
-
-```python
-from langchain_community.vectorstores import FAISS
-from facetrust import FaceVectorStore
-
-# Wrap any base store with FaceVectorStore
-face_store = FaceVectorStore(base_store)
-
-# Enroll faces with automatic anti-spoofing verification
-face_store.add_faces(images=["alice.jpg"], ids=["alice"])
-
-# Search straight using a probe photo
-matches = face_store.similarity_search_by_face("probe.jpg", k=1, threshold=0.40)
-for match in matches:
-    print(f"Matched: {match.identity_id} (Score: {match.similarity})")
-```
-
-### Pattern 3: Plug Vendor VectorStore into `FaceTrust` Client
+### Pattern 2: Plug Any LangChain VectorStore into `FaceTrust`
 ```python
 from facetrust import FaceTrust
 
