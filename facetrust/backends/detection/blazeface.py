@@ -1,30 +1,29 @@
 import ctypes
 import os
 from pathlib import Path
+from threading import Lock
 from typing import List, Optional, Union
 import cv2
 import numpy as np
 
 
 def _try_preload_gles():
-    for name in ["libGLESv2.so.2", "libGLESv2.so"]:
+    candidates = []
+    env_gles = os.getenv("FACETRUST_GLES_PATH")
+    if env_gles:
+        candidates.append(env_gles)
+    candidates.extend([
+        "libGLESv2.so.2",
+        "libGLESv2.so",
+        "/usr/lib/x86_64-linux-gnu/libGLESv2.so.2",
+        "/usr/lib/libGLESv2.so.2",
+    ])
+    for candidate in candidates:
         try:
-            ctypes.CDLL(name)
+            ctypes.CDLL(candidate)
             return
         except OSError:
             pass
-    candidates = [
-        "/usr/lib/x86_64-linux-gnu/libGLESv2.so.2",
-        "/usr/lib/libGLESv2.so.2",
-        "/home/quan/projects/maivenpoint/AI/FaceAuthentication/Recognition/libs/usr/lib/x86_64-linux-gnu/libGLESv2.so.2",
-    ]
-    for c in candidates:
-        if os.path.exists(c):
-            try:
-                ctypes.CDLL(c)
-                return
-            except OSError:
-                pass
 
 
 _try_preload_gles()
@@ -50,14 +49,17 @@ class BlazeFaceDetector(BaseDetector):
         self,
         model_path: Optional[Union[str, Path]] = None,
         min_confidence: float = 0.50,
+        cache_dir: Optional[Union[str, Path]] = None,
         **kwargs,
     ):
         self.min_confidence = min_confidence
         if model_path:
             self.model_path = Path(model_path)
         else:
-            self.model_path = ModelManager.get_model_path("blazeface")
+            resolved_cache = Path(cache_dir) if cache_dir else None
+            self.model_path = ModelManager.get_model_path("blazeface", cache_dir=resolved_cache)
 
+        self._lock = Lock()
         base_options = python.BaseOptions(model_asset_path=str(self.model_path))
         options = vision.FaceDetectorOptions(
             base_options=base_options,
@@ -74,7 +76,8 @@ class BlazeFaceDetector(BaseDetector):
         img_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=img_rgb)
 
-        results = self._detector.detect(mp_image)
+        with self._lock:
+            results = self._detector.detect(mp_image)
         if not results or not results.detections:
             return []
 

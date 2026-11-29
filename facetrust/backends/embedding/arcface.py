@@ -5,11 +5,11 @@ ArcFace MobileFaceNet 512-D Deep Embedding Backend using ONNX Runtime.
 from pathlib import Path
 from typing import Optional, Union
 import numpy as np
-import onnxruntime as ort
 
 from facetrust.backends.base.embedder import BaseEmbedder
 from facetrust.core.registry import ModelRegistry
 from facetrust.utils.downloader import ModelManager
+from facetrust.utils.onnx import create_ort_session
 
 
 @ModelRegistry.register_embedder("arcface_mobile")
@@ -23,24 +23,20 @@ class ArcFaceMobileEmbedder(BaseEmbedder):
         self,
         model_path: Optional[Union[str, Path]] = None,
         device: str = "cpu",
+        device_id: int = 0,
+        cache_dir: Optional[Union[str, Path]] = None,
         **kwargs,
     ):
         self.device = device.lower()
         if model_path:
             self.model_path = Path(model_path)
         else:
-            self.model_path = ModelManager.get_model_path("arcface_mobile")
+            resolved_cache = Path(cache_dir) if cache_dir else None
+            self.model_path = ModelManager.get_model_path("arcface_mobile", cache_dir=resolved_cache)
 
-        providers = ["CPUExecutionProvider"]
-        if self.device == "cuda":
-            providers = [("CUDAExecutionProvider", {"device_id": kwargs.get("device_id", 0)}), "CPUExecutionProvider"]
-        elif self.device == "tensorrt":
-            providers = ["TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"]
-
-        opts = ort.SessionOptions()
-        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        self.session = ort.InferenceSession(str(self.model_path), sess_options=opts, providers=providers)
-        self.input_name = self.session.get_inputs()[0].name
+        self.session, self.input_name = create_ort_session(
+            self.model_path, device=self.device, device_id=device_id
+        )
 
     @property
     def name(self) -> str:
