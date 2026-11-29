@@ -1,11 +1,8 @@
 """
 FaceTrust Integrations Module.
-Provides native bridges and overrides for major AI ecosystems (LangChain, LlamaIndex, etc.).
+Provides native bridges for external AI ecosystems (LangChain, etc.).
 """
 
-from facetrust.integrations.langchain import FaceTrustEmbeddings, FaceVectorStore
+from facetrust.integrations.langchain import FaceTrustEmbeddings
 
-__all__ = [
-    "FaceTrustEmbeddings",
-    "FaceVectorStore",
-]
+__all__ = ["FaceTrustEmbeddings"]
