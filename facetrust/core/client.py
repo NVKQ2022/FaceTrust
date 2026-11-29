@@ -160,7 +160,8 @@ class FaceTrust:
         if mode == "both":
             return True, True
         raise ValueError(
-            f"Unsupported liveness_mode '{mode}'. Expected 'both', 'probe_only', 'reference_only', or 'none'."
+            f"Unsupported liveness_mode '{mode}'. "
+            "Expected 'both', 'probe_only', 'reference_only', or 'none'."
         )
 
     # --- Core Pipeline Operations ---
@@ -264,34 +265,22 @@ class FaceTrust:
         thresh = threshold if threshold is not None else self.config.similarity_threshold
         check_live1, check_live2 = self._resolve_liveness_flags(check_liveness, liveness_mode)
 
-        img1_bgr = ImageCodec.to_bgr(image1, color_format=color_format)
-        best_face1 = self.detector.detect_best(
-            img1_bgr, strategy=self.config.face_selection_strategy
-        )
-        if not best_face1:
-            return VerificationResult(
-                is_match=False,
-                similarity=0.0,
-                threshold=thresh,
-                status="REJECTED: No face detected in Image 1",
+        decoded: List[Tuple[str, np.ndarray, FaceDetection]] = []
+        for label, img_in in (("Image 1", image1), ("Image 2", image2)):
+            img_bgr = ImageCodec.to_bgr(img_in, color_format=color_format)
+            face = self.detector.detect_best(
+                img_bgr, strategy=self.config.face_selection_strategy
             )
+            if not face:
+                return VerificationResult(
+                    is_match=False,
+                    similarity=0.0,
+                    threshold=thresh,
+                    status=f"REJECTED: No face detected in {label}",
+                )
+            decoded.append((label, img_bgr, face))
 
-        img2_bgr = ImageCodec.to_bgr(image2, color_format=color_format)
-        best_face2 = self.detector.detect_best(
-            img2_bgr, strategy=self.config.face_selection_strategy
-        )
-        if not best_face2:
-            return VerificationResult(
-                is_match=False,
-                similarity=0.0,
-                threshold=thresh,
-                status="REJECTED: No face detected in Image 2",
-            )
-
-        for label, img_arr, face in (
-            ("Image 1", img1_bgr, best_face1),
-            ("Image 2", img2_bgr, best_face2),
-        ):
+        for label, img_arr, face in decoded:
             try:
                 validate_face_quality(
                     img_arr,
@@ -306,6 +295,9 @@ class FaceTrust:
                     threshold=thresh,
                     status=f"REJECTED: {label} failed quality check ({exc})",
                 )
+
+        img1_bgr, best_face1 = decoded[0][1], decoded[0][2]
+        img2_bgr, best_face2 = decoded[1][1], decoded[1][2]
 
         # Anti-Spoofing Liveness Checks (with asymmetric mode support)
         live1: Optional[LivenessResult] = (
@@ -338,7 +330,9 @@ class FaceTrust:
         # Alignment and batched embedding extraction
         tensor1 = self.aligner.normalize_tensor(self.aligner.align_and_crop(img1_bgr, best_face1))
         tensor2 = self.aligner.normalize_tensor(self.aligner.align_and_crop(img2_bgr, best_face2))
-        batch_embs = self.embedder.extract(np.concatenate([tensor1, tensor2], axis=0), normalize=True)
+        batch_embs = self.embedder.extract(
+            np.concatenate([tensor1, tensor2], axis=0), normalize=True
+        )
         emb1, emb2 = batch_embs[0], batch_embs[1]
 
         similarity = float(np.dot(emb1, emb2))
