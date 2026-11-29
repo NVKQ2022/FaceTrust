@@ -12,6 +12,14 @@ __version__ = "0.1.0"
 
 from facetrust.core.client import FaceTrust
 from facetrust.core.config import FaceTrustConfig
+from facetrust.core.exceptions import (
+    FaceTrustError,
+    ImageDecodeError,
+    ModelDownloadError,
+    NoFaceDetectedError,
+    QualityCheckError,
+    SpoofAttackError,
+)
 from facetrust.core.registry import ModelRegistry
 from facetrust.core.types import (
     BoundingBox,
@@ -31,6 +39,12 @@ __all__ = [
     "FaceTrust",
     "FaceTrustConfig",
     "ModelRegistry",
+    "FaceTrustError",
+    "ImageDecodeError",
+    "NoFaceDetectedError",
+    "SpoofAttackError",
+    "QualityCheckError",
+    "ModelDownloadError",
     "BoundingBox",
     "Point2D",
     "FacialKeypoints",
