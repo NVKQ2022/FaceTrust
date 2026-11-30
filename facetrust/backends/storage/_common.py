@@ -1,9 +1,9 @@
 """
-Shared vector normalization and multi-template cosine ranking utilities
-for FaceTrust local storage backends.
+Shared vector normalization, dimension validation, and multi-template cosine
+ranking utilities for FaceTrust local storage backends.
 """
 
-from typing import Dict, Iterable, List, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 import numpy as np
 
 from facetrust.core.types import MatchResult
@@ -12,8 +12,20 @@ from facetrust.core.types import MatchResult
 def l2_normalize(vec: np.ndarray) -> np.ndarray:
     """Flattens a vector to 1-D float32 and L2-normalizes it."""
     arr = np.asarray(vec, dtype=np.float32).flatten()
+    if arr.size == 0:
+        raise ValueError("Embedding vector cannot be empty.")
     norm = float(np.linalg.norm(arr))
     return arr / norm if norm > 0.0 else arr
+
+
+def validate_embedding_dim(vec: np.ndarray, expected_dim: Optional[int]) -> int:
+    """Validates vector dimensionality and returns its dimension size."""
+    actual = int(vec.shape[0])
+    if expected_dim is not None and actual != expected_dim:
+        raise ValueError(
+            f"Embedding dimension mismatch: expected {expected_dim}-D, got {actual}-D."
+        )
+    return actual
 
 
 def rank_multi_template_matches(
@@ -21,16 +33,19 @@ def rank_multi_template_matches(
     query_embedding: np.ndarray,
     top_k: int = 1,
     threshold: float = 0.40,
+    expected_dim: Optional[int] = None,
 ) -> List[MatchResult]:
     """
     Computes dot-product cosine similarity across (identity_id, embedding) pairs
     and aggregates the highest-scoring template per unique identity.
     """
+    q_emb = l2_normalize(query_embedding)
+    validate_embedding_dim(q_emb, expected_dim)
+
     pairs = list(entries)
     if not pairs:
         return []
 
-    q_emb = l2_normalize(query_embedding)
     matrix = np.stack([vec for _, vec in pairs], axis=0)
     sims = np.dot(matrix, q_emb)
 

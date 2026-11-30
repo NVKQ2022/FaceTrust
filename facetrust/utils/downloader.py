@@ -19,6 +19,7 @@ from facetrust.core.exceptions import ModelDownloadError
 logger = logging.getLogger("facetrust.downloader")
 
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "facetrust" / "models"
+_WARNED_KEYS: set = set()
 
 MODEL_METADATA = {
     "blazeface": {
@@ -30,6 +31,8 @@ MODEL_METADATA = {
         "is_zip": False,
         "sha256": "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f",
         "strict_checksum": False,  # Upstream /latest/ URL may rotate over time
+        "license": "Apache-2.0",
+        "commercial_use": True,
     },
     "minifasnet": {
         "filename": "minifasnet_v2.onnx",
@@ -40,6 +43,8 @@ MODEL_METADATA = {
         "is_zip": False,
         "sha256": "d7b3cd9ba8a7ceb13baa8c4720902e27ca3112eff52f926c08804af6b6eecc7b",
         "strict_checksum": True,
+        "license": "Apache-2.0",
+        "commercial_use": True,
     },
     "arcface_mobile": {
         "filename": "w600k_mbf.onnx",
@@ -48,6 +53,8 @@ MODEL_METADATA = {
         "zip_target": "w600k_mbf.onnx",
         "sha256": "9cc6e4a75f0e2bf0b1aed94578f144d15175f357bdc05e815e5c4a02b319eb4f",
         "strict_checksum": True,
+        "license": "InsightFace Non-Commercial (WebFace600K)",
+        "commercial_use": False,
     },
 }
 
@@ -103,6 +110,14 @@ class ModelManager:
             )
 
         meta = MODEL_METADATA[key]
+        if not meta.get("commercial_use", True) and key not in _WARNED_KEYS:
+            _WARNED_KEYS.add(key)
+            logger.warning(
+                "Model '%s' carries upstream license restriction: %s. "
+                "Verify commercial eligibility before production redistribution.",
+                key,
+                meta.get("license", "non-commercial"),
+            )
         expected_sha256 = meta.get("sha256")
         strict = meta.get("strict_checksum", True)
 

@@ -8,7 +8,11 @@ from typing import Dict, List, Optional, Union
 import numpy as np
 
 from facetrust.backends.base.storage import BaseStorage
-from facetrust.backends.storage._common import l2_normalize, rank_multi_template_matches
+from facetrust.backends.storage._common import (
+    l2_normalize,
+    rank_multi_template_matches,
+    validate_embedding_dim,
+)
 from facetrust.core.registry import ModelRegistry
 from facetrust.core.types import MatchResult
 
@@ -20,9 +24,16 @@ class MemoryStorage(BaseStorage):
     Supports multi-template enrollment, snapshot save/load, and dot-product search.
     """
 
-    def __init__(self, max_templates_per_identity: int = 5, **kwargs):
+    def __init__(
+        self,
+        max_templates_per_identity: int = 5,
+        embedding_dim: Optional[int] = None,
+        **kwargs,
+    ):
         self._gallery: Dict[str, List[np.ndarray]] = {}
         self._max_templates = max(1, int(max_templates_per_identity))
+        self._configured_dim = embedding_dim
+        self._expected_dim = embedding_dim
         self._lock = Lock()
 
     def enroll(
@@ -34,6 +45,10 @@ class MemoryStorage(BaseStorage):
         key = str(identity_id)
         emb = l2_normalize(embedding)
         with self._lock:
+            dim = validate_embedding_dim(emb, self._expected_dim)
+            if self._expected_dim is None:
+                self._expected_dim = dim
+
             if replace or key not in self._gallery:
                 self._gallery[key] = [emb]
             else:
@@ -61,6 +76,7 @@ class MemoryStorage(BaseStorage):
         """Removes all enrolled identities from memory."""
         with self._lock:
             self._gallery.clear()
+            self._expected_dim = self._configured_dim
 
     def list_identities(self) -> List[str]:
         """Returns all enrolled identity IDs."""
@@ -74,6 +90,7 @@ class MemoryStorage(BaseStorage):
         threshold: float = 0.40,
     ) -> List[MatchResult]:
         with self._lock:
+            expected_dim = self._expected_dim
             entries = [
                 (ident, tmpl)
                 for ident, templates in self._gallery.items()
@@ -84,6 +101,7 @@ class MemoryStorage(BaseStorage):
             query_embedding=query_embedding,
             top_k=top_k,
             threshold=threshold,
+            expected_dim=expected_dim,
         )
 
     def count(self) -> int:
@@ -106,8 +124,9 @@ class MemoryStorage(BaseStorage):
                 arr_ids = np.array(ids, dtype=str)
                 arr_vecs = np.stack(vectors, axis=0)
             else:
+                dim = self._expected_dim or 512
                 arr_ids = np.array([], dtype=str)
-                arr_vecs = np.empty((0, 512), dtype=np.float32)
+                arr_vecs = np.empty((0, dim), dtype=np.float32)
 
         np.savez_compressed(str(target), ids=arr_ids, vectors=arr_vecs)
         return target
@@ -120,10 +139,15 @@ class MemoryStorage(BaseStorage):
         with self._lock:
             if not merge:
                 self._gallery.clear()
+                self._expected_dim = self._configured_dim
             for ident, vec in zip(ids, vectors):
+                emb = l2_normalize(vec)
+                dim = validate_embedding_dim(emb, self._expected_dim)
+                if self._expected_dim is None:
+                    self._expected_dim = dim
                 key = str(ident)
                 templates = self._gallery.setdefault(key, [])
-                templates.append(l2_normalize(vec))
+                templates.append(emb)
                 if len(templates) > self._max_templates:
                     del templates[0]
             return len(self._gallery)
