@@ -1,7 +1,7 @@
 import ctypes
 import os
 from pathlib import Path
-from threading import Lock
+from threading import Lock, local
 from typing import List, Optional, Union
 import cv2
 import numpy as np
@@ -59,13 +59,25 @@ class BlazeFaceDetector(BaseDetector):
             resolved_cache = Path(cache_dir) if cache_dir else None
             self.model_path = ModelManager.get_model_path("blazeface", cache_dir=resolved_cache)
 
-        self._lock = Lock()
-        base_options = python.BaseOptions(model_asset_path=str(self.model_path))
-        options = vision.FaceDetectorOptions(
-            base_options=base_options,
-            min_detection_confidence=self.min_confidence,
-        )
-        self._detector = vision.FaceDetector.create_from_options(options)
+        self._instances_lock = Lock()
+        self._instances: List[vision.FaceDetector] = []
+        self._local = local()
+        # Eagerly initialize on creating thread to catch invalid paths immediately
+        self._get_detector()
+
+    def _get_detector(self) -> vision.FaceDetector:
+        det = getattr(self._local, "detector", None)
+        if det is None:
+            base_options = python.BaseOptions(model_asset_path=str(self.model_path))
+            options = vision.FaceDetectorOptions(
+                base_options=base_options,
+                min_detection_confidence=self.min_confidence,
+            )
+            det = vision.FaceDetector.create_from_options(options)
+            self._local.detector = det
+            with self._instances_lock:
+                self._instances.append(det)
+        return det
 
     @property
     def name(self) -> str:
@@ -76,8 +88,7 @@ class BlazeFaceDetector(BaseDetector):
         img_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=img_rgb)
 
-        with self._lock:
-            results = self._detector.detect(mp_image)
+        results = self._get_detector().detect(mp_image)
         if not results or not results.detections:
             return []
 
@@ -132,6 +143,12 @@ class BlazeFaceDetector(BaseDetector):
         return detections
 
     def close(self) -> None:
-        if hasattr(self, "_detector") and self._detector:
-            self._detector.close()
-            self._detector = None
+        with self._instances_lock:
+            for det in self._instances:
+                try:
+                    det.close()
+                except Exception:
+                    pass
+            self._instances.clear()
+        if hasattr(self, "_local"):
+            self._local = local()
