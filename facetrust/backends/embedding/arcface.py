@@ -39,6 +39,12 @@ class ArcFaceMobileEmbedder(BaseEmbedder):
         self.session, self.input_name = create_ort_session(
             self.model_path, device=self.device, device_id=device_id
         )
+        in_shape = self.session.get_inputs()[0].shape
+        out_shape = self.session.get_outputs()[0].shape
+        self._fixed_single_batch = (
+            (bool(in_shape) and in_shape[0] == 1)
+            or (bool(out_shape) and out_shape[0] == 1)
+        )
 
     @property
     def name(self) -> str:
@@ -52,20 +58,20 @@ class ArcFaceMobileEmbedder(BaseEmbedder):
         if tensor_nchw.ndim == 3:
             tensor_nchw = np.expand_dims(tensor_nchw, axis=0)
 
-        raw_outputs = self.session.run(None, {self.input_name: tensor_nchw})[0]
+        if getattr(self, "_fixed_single_batch", False) and tensor_nchw.shape[0] > 1:
+            slices = [
+                self.session.run(None, {self.input_name: tensor_nchw[i : i + 1]})[0]
+                for i in range(tensor_nchw.shape[0])
+            ]
+            outputs = np.concatenate(slices, axis=0)
+        else:
+            outputs = self.session.run(None, {self.input_name: tensor_nchw})[0]
 
         if normalize:
-            # L2 hypersphere normalization across axis 1
-            norms = np.linalg.norm(raw_outputs, axis=1, keepdims=True)
-            norms = np.where(norms == 0, 1e-12, norms)
-            normalized = raw_outputs / norms
-            if normalized.shape[0] == 1:
-                return normalized[0]
-            return normalized
+            norms = np.linalg.norm(outputs, axis=1, keepdims=True)
+            outputs = outputs / np.where(norms == 0, 1e-12, norms)
 
-        if raw_outputs.shape[0] == 1:
-            return raw_outputs[0]
-        return raw_outputs
+        return outputs[0] if outputs.shape[0] == 1 else outputs
 
     def close(self) -> None:
         if hasattr(self, "session") and self.session is not None:
