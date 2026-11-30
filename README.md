@@ -31,6 +31,9 @@ pip install facetrust
 
 # GPU-accelerated installation (CUDA / TensorRT)
 pip install facetrust[gpu]
+
+# Turnkey FastAPI microservice server
+pip install facetrust[server]
 ```
 
 ---
@@ -96,22 +99,25 @@ auth = FaceTrust(embedder="my_resnet50")
 
 ---
 
-## 🗄️ 1:N Identity Enrollment & Matching
+## 🗄️ Persistent Storage, Multi-Face & Video Liveness
 
 ```python
 from facetrust import FaceTrust
 
-auth = FaceTrust()
+# Use zero-dependency SQLite persistence or operational presets ("fast" | "balanced" | "strict" | "ekyc" | "kiosk")
+auth = FaceTrust(preset="ekyc", storage="sqlite:///faces.db")
 
-# Enroll identities into the gallery
-auth.enroll("alice", "alice_passport.jpg")
-auth.enroll("bob", "bob_profile.jpg")
+# Enroll multiple angles per user
+auth.enroll("alice", "alice_front.jpg")
+auth.enroll("bob", "bob_front.jpg")
 
-# Identify probe photo against all enrolled faces
-matches = auth.identify("security_camera_probe.jpg", top_k=1)
+# Identify single probe OR every face in a group frame
+matches = auth.identify("probe.jpg", top_k=1)
+group = auth.identify_all("classroom_photo.jpg", top_k=1)
 
-for match in matches:
-    print(f"Rank {match.rank}: Identity '{match.identity_id}' (Similarity: {match.similarity:.4f})")
+# Multi-frame temporal video liveness (detects static replays & prints)
+video_live = auth.check_video_liveness([frame1, frame2, frame3, frame4])
+print(video_live.is_real, video_live.motion_score)
 ```
 
 ---
@@ -197,6 +203,12 @@ facetrust verify live_selfie.jpg id_card.jpg --liveness-mode probe_only --json
 
 # Check standalone liveness score
 facetrust liveness selfie.jpg
+
+# Profile per-stage pipeline latency & FPS
+facetrust benchmark sample_face.jpg --iterations 20
+
+# Start turnkey REST API microservice (Swagger UI at /docs)
+facetrust serve --host 0.0.0.0 --port 8000 --storage sqlite:///faces.db --preset balanced
 ```
 
 ---
