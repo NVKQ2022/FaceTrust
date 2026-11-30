@@ -55,15 +55,24 @@ gpu = [
 langchain = [
     "langchain-core>=0.1.0"
 ]
+server = [
+    "fastapi>=0.100.0",
+    "uvicorn[standard]>=0.23.0",
+    "python-multipart>=0.0.6",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
     "ruff>=0.1.0",
     "black>=23.0.0",
+    "httpx>=0.24.0",
 ]
 all = [
     "onnxruntime-gpu>=1.15.0",
     "langchain-core>=0.1.0",
+    "fastapi>=0.100.0",
+    "uvicorn[standard]>=0.23.0",
+    "python-multipart>=0.0.6",
 ]
 
 [project.scripts]
