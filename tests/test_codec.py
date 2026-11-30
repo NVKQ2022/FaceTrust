@@ -3,6 +3,7 @@ Tests for Universal ImageCodec.
 """
 
 import base64
+import io
 from unittest.mock import patch
 import numpy as np
 import pytest
@@ -48,14 +49,17 @@ def test_image_codec_rgb_and_url_and_errors():
     png_bytes = base64.b64decode(ImageCodec.to_base64(bgr, format=".png"))
 
     class FakeResp:
+        def __init__(self):
+            self._buf = io.BytesIO(png_bytes)
+
         def __enter__(self):
             return self
 
         def __exit__(self, *args):
             return False
 
-        def read(self):
-            return png_bytes
+        def read(self, n=-1):
+            return self._buf.read(n)
 
     with patch("facetrust.utils.image.urllib.request.urlopen", return_value=FakeResp()):
         loaded = ImageCodec.to_bgr("https://example.com/face.png")
