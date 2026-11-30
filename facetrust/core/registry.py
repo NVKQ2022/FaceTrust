@@ -145,6 +145,17 @@ class ModelRegistry:
             return LangChainVectorStoreAdapter(target, **kwargs)
 
         if isinstance(target, str):
+            if target.startswith("sqlite://"):
+                prefix = "sqlite:///" if target.startswith("sqlite:///") else "sqlite://"
+                db_path = target[len(prefix) :] or ":memory:"
+                return cls._create(
+                    cls._storages,
+                    "sqlite",
+                    BaseStorage,
+                    "Storage",
+                    db_path=db_path,
+                    **kwargs,
+                )
             return cls._create(cls._storages, target, BaseStorage, "Storage", **kwargs)
 
         raise TypeError(

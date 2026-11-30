@@ -2,28 +2,22 @@
 In-Memory Vector & Identity Storage Backend using NumPy Vectorized Cosine Search.
 """
 
+from pathlib import Path
 from threading import Lock
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 import numpy as np
 
 from facetrust.backends.base.storage import BaseStorage
+from facetrust.backends.storage._common import l2_normalize, rank_multi_template_matches
 from facetrust.core.registry import ModelRegistry
 from facetrust.core.types import MatchResult
-
-
-def _l2_normalize(vec: np.ndarray) -> np.ndarray:
-    arr = np.asarray(vec, dtype=np.float32).flatten()
-    norm = np.linalg.norm(arr)
-    if norm > 0:
-        return arr / norm
-    return arr
 
 
 @ModelRegistry.register_storage("memory")
 class MemoryStorage(BaseStorage):
     """
     Fast in-memory gallery storage for 1:N identity identification.
-    Supports multi-template enrollment per identity and vectorized dot-product search.
+    Supports multi-template enrollment, snapshot save/load, and dot-product search.
     """
 
     def __init__(self, max_templates_per_identity: int = 5, **kwargs):
@@ -38,7 +32,7 @@ class MemoryStorage(BaseStorage):
         replace: bool = False,
     ) -> None:
         key = str(identity_id)
-        emb = _l2_normalize(embedding)
+        emb = l2_normalize(embedding)
         with self._lock:
             if replace or key not in self._gallery:
                 self._gallery[key] = [emb]
@@ -57,7 +51,7 @@ class MemoryStorage(BaseStorage):
             if len(templates) == 1:
                 return templates[0]
             centroid = np.mean(np.stack(templates, axis=0), axis=0)
-            return _l2_normalize(centroid)
+            return l2_normalize(centroid)
 
     def delete(self, identity_id: str) -> bool:
         with self._lock:
@@ -80,41 +74,56 @@ class MemoryStorage(BaseStorage):
         threshold: float = 0.40,
     ) -> List[MatchResult]:
         with self._lock:
-            if not self._gallery:
-                return []
-
-            q_emb = _l2_normalize(query_embedding)
-            vectors: List[np.ndarray] = []
-            owner_ids: List[str] = []
-            for identity_id, templates in self._gallery.items():
-                for tmpl in templates:
-                    vectors.append(tmpl)
-                    owner_ids.append(identity_id)
-
-            matrix = np.stack(vectors, axis=0)
-            sims = np.dot(matrix, q_emb)
-
-            # Aggregate maximum similarity per unique identity_id
-            best_per_id: Dict[str, float] = {}
-            for idx, score in enumerate(sims):
-                score_f = float(score)
-                ident = owner_ids[idx]
-                if ident not in best_per_id or score_f > best_per_id[ident]:
-                    best_per_id[ident] = score_f
-
-            ranked = sorted(best_per_id.items(), key=lambda item: item[1], reverse=True)
-            matches: List[MatchResult] = []
-            for rank_idx, (ident, score_f) in enumerate(ranked[:top_k], start=1):
-                if score_f >= threshold:
-                    matches.append(
-                        MatchResult(
-                            identity_id=ident,
-                            similarity=round(score_f, 4),
-                            rank=rank_idx,
-                        )
-                    )
-            return matches
+            entries = [
+                (ident, tmpl)
+                for ident, templates in self._gallery.items()
+                for tmpl in templates
+            ]
+        return rank_multi_template_matches(
+            entries=entries,
+            query_embedding=query_embedding,
+            top_k=top_k,
+            threshold=threshold,
+        )
 
     def count(self) -> int:
         with self._lock:
+            return len(self._gallery)
+
+    def save(self, path: Union[str, Path]) -> Path:
+        """Persists the current gallery to a compressed .npz snapshot file."""
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            ids: List[str] = []
+            vectors: List[np.ndarray] = []
+            for ident, templates in self._gallery.items():
+                for tmpl in templates:
+                    ids.append(ident)
+                    vectors.append(tmpl)
+
+            if vectors:
+                arr_ids = np.array(ids, dtype=str)
+                arr_vecs = np.stack(vectors, axis=0)
+            else:
+                arr_ids = np.array([], dtype=str)
+                arr_vecs = np.empty((0, 512), dtype=np.float32)
+
+        np.savez_compressed(str(target), ids=arr_ids, vectors=arr_vecs)
+        return target
+
+    def load(self, path: Union[str, Path], merge: bool = False) -> int:
+        """Loads enrolled embeddings from a .npz snapshot created by `save()`."""
+        data = np.load(str(path), allow_pickle=False)
+        ids = data["ids"]
+        vectors = data["vectors"]
+        with self._lock:
+            if not merge:
+                self._gallery.clear()
+            for ident, vec in zip(ids, vectors):
+                key = str(ident)
+                templates = self._gallery.setdefault(key, [])
+                templates.append(l2_normalize(vec))
+                if len(templates) > self._max_templates:
+                    del templates[0]
             return len(self._gallery)
