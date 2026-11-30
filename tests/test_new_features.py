@@ -70,7 +70,9 @@ class RegionAntiSpoofer(BaseAntiSpoofer):
     def check_liveness(self, image_bgr: np.ndarray, bbox: BoundingBox) -> LivenessResult:
         marker = int(image_bgr[bbox.y1, bbox.x1, 0])
         if marker == 20:
-            return LivenessResult(is_real=False, confidence=0.10, label="Spoof", attack_type="print")
+            return LivenessResult(
+                is_real=False, confidence=0.10, label="Spoof", attack_type="print"
+            )
         return LivenessResult(is_real=True, confidence=0.94, label="Real")
 
 
