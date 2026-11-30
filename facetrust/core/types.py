@@ -95,3 +95,21 @@ class MatchResult(BaseModel):
     identity_id: str
     similarity: float
     rank: int = 1
+
+
+class IdentifiedFace(BaseModel):
+    """Detection, optional liveness, and 1:N matches for a face in a group frame."""
+    detection: FaceDetection
+    liveness: Optional[LivenessResult] = None
+    matches: List[MatchResult] = Field(default_factory=list)
+
+
+class VideoLivenessResult(BaseModel):
+    """Multi-frame temporal liveness verification outcome."""
+    is_real: bool
+    confidence: float = Field(ge=0.0, le=1.0)
+    frames_evaluated: int
+    real_frame_ratio: float = Field(ge=0.0, le=1.0)
+    motion_score: float = 0.0
+    label: str
+    attack_type: Optional[str] = None

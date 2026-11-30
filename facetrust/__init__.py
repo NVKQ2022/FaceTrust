@@ -25,10 +25,12 @@ from facetrust.core.types import (
     BoundingBox,
     FaceDetection,
     FacialKeypoints,
+    IdentifiedFace,
     LivenessResult,
     MatchResult,
     Point2D,
     VerificationResult,
+    VideoLivenessResult,
 )
 from facetrust.backends.storage.langchain import LangChainVectorStoreAdapter
 from facetrust.integrations.langchain import FaceTrustEmbeddings
@@ -49,7 +51,9 @@ __all__ = [
     "Point2D",
     "FacialKeypoints",
     "FaceDetection",
+    "IdentifiedFace",
     "LivenessResult",
+    "VideoLivenessResult",
     "VerificationResult",
     "MatchResult",
     "ImageCodec",

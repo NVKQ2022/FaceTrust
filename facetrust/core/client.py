@@ -4,7 +4,7 @@ for Face Detection, Anti-Spoofing, Alignment, Embedding, and Verification.
 """
 
 import asyncio
-from typing import Any, List, Optional, Tuple, Union
+from typing import Any, List, Optional, Sequence, Tuple, Union
 import numpy as np
 from PIL import Image
 
@@ -27,9 +27,11 @@ from facetrust.core.exceptions import (
 from facetrust.core.registry import ModelRegistry
 from facetrust.core.types import (
     FaceDetection,
+    IdentifiedFace,
     LivenessResult,
     MatchResult,
     VerificationResult,
+    VideoLivenessResult,
 )
 from facetrust.utils.image import ImageCodec
 from facetrust.utils.quality import validate_face_quality
@@ -53,9 +55,15 @@ class FaceTrust:
         aligner: Optional[Union[str, BaseAligner]] = None,
         embedder: Optional[Union[str, BaseEmbedder]] = None,
         storage: Optional[Union[str, BaseStorage]] = None,
+        preset: Optional[str] = None,
         **kwargs: Any,
     ):
-        self.config = config or FaceTrustConfig(**kwargs)
+        if config is not None:
+            self.config = config
+        elif preset is not None:
+            self.config = FaceTrustConfig.from_preset(preset, **kwargs)
+        else:
+            self.config = FaceTrustConfig(**kwargs)
 
         # Resolve model backends via Registry (supports strings or instantiated objects)
         det_target = detector if detector is not None else self.config.detector
@@ -97,6 +105,37 @@ class FaceTrust:
 
     # --- Internal Pipeline Helpers ---
 
+    def _validate_face(self, image_bgr: np.ndarray, face: FaceDetection) -> None:
+        validate_face_quality(
+            image_bgr,
+            face.bbox,
+            keypoints=face.keypoints,
+            min_face_size=self.config.min_face_size,
+            min_blur_score=self.config.min_blur_score,
+            max_yaw_ratio=self.config.max_yaw_ratio,
+            min_brightness=self.config.min_brightness,
+            max_brightness=self.config.max_brightness,
+        )
+
+    @staticmethod
+    def _unpack_batch_embeddings(extracted: np.ndarray) -> List[np.ndarray]:
+        if extracted.ndim == 1:
+            return [extracted]
+        return [extracted[row] for row in range(extracted.shape[0])]
+
+    @staticmethod
+    def _landmark_vector(face: FaceDetection) -> np.ndarray:
+        kp = face.keypoints
+        return np.array(
+            [
+                [kp.right_eye.x, kp.right_eye.y],
+                [kp.left_eye.x, kp.left_eye.y],
+                [kp.nose_tip.x, kp.nose_tip.y],
+                [kp.mouth_center.x, kp.mouth_center.y],
+            ],
+            dtype=np.float32,
+        )
+
     def _prepare_face_tensor(
         self,
         image: Union[str, bytes, np.ndarray, Image.Image],
@@ -111,12 +150,7 @@ class FaceTrust:
         if not best_face:
             raise NoFaceDetectedError("No face detected in the provided image.")
 
-        validate_face_quality(
-            img_bgr,
-            best_face.bbox,
-            min_face_size=self.config.min_face_size,
-            min_blur_score=self.config.min_blur_score,
-        )
+        self._validate_face(img_bgr, best_face)
 
         liveness: Optional[LivenessResult] = None
         if require_liveness:
@@ -236,11 +270,166 @@ class FaceTrust:
             ]
             batch_tensor = np.concatenate(tensors, axis=0)
             extracted = self.embedder.extract(batch_tensor, normalize=True)
-            if extracted.ndim == 1:
-                results.append(extracted)
-            else:
-                results.extend(extracted[row] for row in range(extracted.shape[0]))
+            results.extend(self._unpack_batch_embeddings(extracted))
         return results
+
+    def _extract_all_with_liveness(
+        self,
+        image: Union[str, bytes, np.ndarray, Image.Image],
+        check_liveness: bool = False,
+        color_format: str = "bgr",
+    ) -> List[Tuple[FaceDetection, Optional[LivenessResult], Optional[np.ndarray]]]:
+        """Detects all faces, evaluates optional liveness, and extracts batched embeddings."""
+        img_bgr = ImageCodec.to_bgr(image, color_format=color_format)
+        faces = self.detector.detect(img_bgr)
+        if not faces:
+            return []
+
+        liveness_results: List[Optional[LivenessResult]] = []
+        valid_indices: List[int] = []
+        tensors: List[np.ndarray] = []
+
+        for idx, face in enumerate(faces):
+            live: Optional[LivenessResult] = None
+            if check_liveness and self.antispoofer:
+                live = self.antispoofer.check_liveness(img_bgr, face.bbox)
+                if not live.is_real:
+                    liveness_results.append(live)
+                    continue
+
+            liveness_results.append(live)
+            aligned = self.aligner.align_and_crop(img_bgr, face)
+            tensors.append(self.aligner.normalize_tensor(aligned))
+            valid_indices.append(idx)
+
+        embeddings: List[Optional[np.ndarray]] = [None] * len(faces)
+        if tensors:
+            batch_embs = self._unpack_batch_embeddings(
+                self.embedder.extract(np.concatenate(tensors, axis=0), normalize=True)
+            )
+            for idx, emb in zip(valid_indices, batch_embs):
+                embeddings[idx] = emb
+
+        return list(zip(faces, liveness_results, embeddings))
+
+    def get_all_embeddings(
+        self,
+        image: Union[str, bytes, np.ndarray, Image.Image],
+        require_liveness: bool = False,
+        color_format: str = "bgr",
+    ) -> List[Tuple[FaceDetection, np.ndarray]]:
+        """
+        Extracts normalized embeddings for every valid face detected in a single image
+        using a batched tensor inference pass.
+        """
+        if require_liveness and not self.antispoofer:
+            raise RuntimeError(
+                "require_liveness=True requested, but no anti-spoofer configured."
+            )
+        rows = self._extract_all_with_liveness(
+            image, check_liveness=require_liveness, color_format=color_format
+        )
+        return [(det, emb) for det, _, emb in rows if emb is not None]
+
+    def check_video_liveness(
+        self,
+        frames: Sequence[Union[str, bytes, np.ndarray, Image.Image]],
+        min_real_ratio: float = 0.70,
+        min_motion_score: float = 0.005,
+        color_format: str = "bgr",
+    ) -> VideoLivenessResult:
+        """
+        Evaluates multi-frame temporal liveness across a sequence of images by combining
+        frame-level anti-spoofing confidence with normalized inter-frame landmark motion.
+        """
+        if not self.antispoofer:
+            raise RuntimeError("Anti-spoofing is disabled in current FaceTrust configuration.")
+
+        confidences: List[float] = []
+        real_count = 0
+        print_votes = 0
+        replay_votes = 0
+        motion_deltas: List[float] = []
+        prev_pts: Optional[np.ndarray] = None
+
+        for frame in frames:
+            img_bgr = ImageCodec.to_bgr(frame, color_format=color_format)
+            face = self.detector.detect_best(
+                img_bgr, strategy=self.config.face_selection_strategy
+            )
+            if not face:
+                continue
+
+            live = self.antispoofer.check_liveness(img_bgr, face.bbox)
+            confidences.append(live.confidence)
+            if live.is_real:
+                real_count += 1
+            elif live.attack_type == "print":
+                print_votes += 1
+            else:
+                replay_votes += 1
+
+            pts = self._landmark_vector(face)
+            if prev_pts is not None:
+                drift = float(np.linalg.norm(pts - prev_pts, axis=1).mean())
+                motion_deltas.append(drift / max(float(face.bbox.width), 1.0))
+            prev_pts = pts
+
+        evaluated = len(confidences)
+        if evaluated == 0:
+            return VideoLivenessResult(
+                is_real=False,
+                confidence=0.0,
+                frames_evaluated=0,
+                real_frame_ratio=0.0,
+                motion_score=0.0,
+                label="No Face",
+                attack_type=None,
+            )
+
+        mean_conf = float(np.mean(confidences))
+        real_ratio = real_count / evaluated
+        motion_score = float(np.mean(motion_deltas)) if motion_deltas else 0.0
+
+        passive_ok = (
+            real_ratio >= min_real_ratio and mean_conf >= self.config.liveness_threshold
+        )
+        motion_ok = (
+            min_motion_score <= 0.0 or evaluated < 2 or motion_score >= min_motion_score
+        )
+
+        if not passive_ok:
+            attack = "print" if print_votes >= replay_votes else "replay"
+            return VideoLivenessResult(
+                is_real=False,
+                confidence=round(mean_conf, 4),
+                frames_evaluated=evaluated,
+                real_frame_ratio=round(real_ratio, 4),
+                motion_score=round(motion_score, 4),
+                label="Spoof",
+                attack_type=attack,
+            )
+
+        if not motion_ok:
+            return VideoLivenessResult(
+                is_real=False,
+                confidence=round(mean_conf, 4),
+                frames_evaluated=evaluated,
+                real_frame_ratio=round(real_ratio, 4),
+                motion_score=round(motion_score, 4),
+                label="Spoof",
+                attack_type="static_replay",
+            )
+
+        return VideoLivenessResult(
+            is_real=True,
+            confidence=round(mean_conf, 4),
+            frames_evaluated=evaluated,
+            real_frame_ratio=round(real_ratio, 4),
+            motion_score=round(motion_score, 4),
+            label="Real",
+            attack_type=None,
+        )
 
     def verify(
         self,
@@ -282,12 +471,7 @@ class FaceTrust:
 
         for label, img_arr, face in decoded:
             try:
-                validate_face_quality(
-                    img_arr,
-                    face.bbox,
-                    min_face_size=self.config.min_face_size,
-                    min_blur_score=self.config.min_blur_score,
-                )
+                self._validate_face(img_arr, face)
             except QualityCheckError as exc:
                 return VerificationResult(
                     is_match=False,
@@ -379,6 +563,35 @@ class FaceTrust:
         )
         return self.storage.search(emb, top_k=top_k, threshold=thresh)
 
+    def identify_all(
+        self,
+        probe_image: Union[str, bytes, np.ndarray, Image.Image],
+        top_k: int = 1,
+        threshold: Optional[float] = None,
+        check_liveness: bool = True,
+        color_format: str = "bgr",
+    ) -> List[IdentifiedFace]:
+        """
+        Detects every face in a group frame, runs optional liveness per face,
+        and performs batched 1:N gallery search across all real faces.
+        """
+        thresh = threshold if threshold is not None else self.config.similarity_threshold
+        rows = self._extract_all_with_liveness(
+            probe_image, check_liveness=check_liveness, color_format=color_format
+        )
+        return [
+            IdentifiedFace(
+                detection=face,
+                liveness=live,
+                matches=(
+                    self.storage.search(emb, top_k=top_k, threshold=thresh)
+                    if emb is not None
+                    else []
+                ),
+            )
+            for face, live, emb in rows
+        ]
+
     # --- Async Support ---
 
     async def a_verify(
@@ -435,6 +648,24 @@ class FaceTrust:
             color_format=color_format,
         )
 
+    async def a_identify_all(
+        self,
+        probe_image: Union[str, bytes, np.ndarray, Image.Image],
+        top_k: int = 1,
+        threshold: Optional[float] = None,
+        check_liveness: bool = True,
+        color_format: str = "bgr",
+    ) -> List[IdentifiedFace]:
+        """Asynchronous non-blocking multi-face 1:N identification."""
+        return await asyncio.to_thread(
+            self.identify_all,
+            probe_image=probe_image,
+            top_k=top_k,
+            threshold=threshold,
+            check_liveness=check_liveness,
+            color_format=color_format,
+        )
+
     async def a_check_liveness(
         self,
         image: Union[str, bytes, np.ndarray, Image.Image],
@@ -444,6 +675,22 @@ class FaceTrust:
         return await asyncio.to_thread(
             self.check_liveness,
             image=image,
+            color_format=color_format,
+        )
+
+    async def a_check_video_liveness(
+        self,
+        frames: Sequence[Union[str, bytes, np.ndarray, Image.Image]],
+        min_real_ratio: float = 0.70,
+        min_motion_score: float = 0.005,
+        color_format: str = "bgr",
+    ) -> VideoLivenessResult:
+        """Asynchronous non-blocking multi-frame temporal liveness verification."""
+        return await asyncio.to_thread(
+            self.check_video_liveness,
+            frames=frames,
+            min_real_ratio=min_real_ratio,
+            min_motion_score=min_motion_score,
             color_format=color_format,
         )
 
@@ -470,10 +717,12 @@ class FaceTrust:
         self.close()
 
     def close(self):
-        """Releases underlying model sessions."""
+        """Releases underlying model and storage sessions."""
         if hasattr(self.detector, "close"):
             self.detector.close()
         if self.antispoofer and hasattr(self.antispoofer, "close"):
             self.antispoofer.close()
         if hasattr(self.embedder, "close"):
             self.embedder.close()
+        if hasattr(self.storage, "close"):
+            self.storage.close()

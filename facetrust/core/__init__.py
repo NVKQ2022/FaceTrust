@@ -17,10 +17,12 @@ from .types import (
     BoundingBox,
     FaceDetection,
     FacialKeypoints,
+    IdentifiedFace,
     LivenessResult,
     MatchResult,
     Point2D,
     VerificationResult,
+    VideoLivenessResult,
 )
 
 __all__ = [
@@ -37,7 +39,9 @@ __all__ = [
     "Point2D",
     "FacialKeypoints",
     "FaceDetection",
+    "IdentifiedFace",
     "LivenessResult",
+    "VideoLivenessResult",
     "VerificationResult",
     "MatchResult",
 ]
