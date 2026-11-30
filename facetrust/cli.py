@@ -1,6 +1,6 @@
 """
 Command-Line Interface for FaceTrust.
-Provides quick diagnostics, model weight prefetching, and CLI verification.
+Provides diagnostics, model prefetching, verification, benchmarking, and API serving.
 """
 
 import argparse
@@ -11,7 +11,9 @@ from typing import List, Optional
 import facetrust.backends  # noqa: F401
 from facetrust import __version__
 from facetrust.core.client import FaceTrust
+from facetrust.core.config import PRESETS
 from facetrust.core.registry import ModelRegistry
+from facetrust.utils.benchmark import benchmark_latency
 from facetrust.utils.downloader import ModelManager
 
 
@@ -34,11 +36,14 @@ def build_parser() -> argparse.ArgumentParser:
     verify_p = sub.add_parser("verify", help="Verify two face images (1:1)")
     verify_p.add_argument("image1", help="Path or URL to first/probe face image")
     verify_p.add_argument("image2", help="Path or URL to second/reference face image")
-    verify_p.add_argument("--threshold", type=float, default=0.40, help="Match threshold")
+    verify_p.add_argument("--threshold", type=float, default=None, help="Match threshold")
+    verify_p.add_argument(
+        "--preset", choices=list(PRESETS.keys()), default="balanced", help="Config preset"
+    )
     verify_p.add_argument(
         "--liveness-mode",
         choices=["both", "probe_only", "reference_only", "none"],
-        default="both",
+        default=None,
         help="Anti-spoofing mode for 1:1 verification",
     )
     verify_p.add_argument("--device", default="cpu", choices=["cpu", "cuda", "tensorrt"])
@@ -51,6 +56,28 @@ def build_parser() -> argparse.ArgumentParser:
     live_p.add_argument("--device", default="cpu", choices=["cpu", "cuda", "tensorrt"])
     live_p.add_argument("--json", action="store_true", help="Print structured JSON output")
 
+    # 5. benchmark
+    bench_p = sub.add_parser("benchmark", help="Profile per-stage inference latency and FPS")
+    bench_p.add_argument("image", help="Path or URL to a sample face image")
+    bench_p.add_argument("--iterations", type=int, default=10, help="Number of timed runs")
+    bench_p.add_argument("--device", default="cpu", choices=["cpu", "cuda", "tensorrt"])
+    bench_p.add_argument("--no-liveness", action="store_true", help="Skip Stage 2 liveness")
+    bench_p.add_argument("--json", action="store_true", help="Print structured JSON output")
+
+    # 6. serve
+    serve_p = sub.add_parser("serve", help="Start FastAPI REST microservice (requires [server])")
+    serve_p.add_argument("--host", default="127.0.0.1", help="Bind host address")
+    serve_p.add_argument("--port", type=int, default=8000, help="Bind port")
+    serve_p.add_argument(
+        "--storage",
+        default="memory",
+        help="Storage backend (e.g., 'memory' or 'sqlite:///faces.db')",
+    )
+    serve_p.add_argument(
+        "--preset", choices=list(PRESETS.keys()), default="balanced", help="Config preset"
+    )
+    serve_p.add_argument("--device", default="cpu", choices=["cpu", "cuda", "tensorrt"])
+
     return parser
 
 
@@ -61,6 +88,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "info":
         payload = {
             "version": __version__,
+            "presets": list(PRESETS.keys()),
             "registered_backends": ModelRegistry.list_available(),
         }
         print(json.dumps(payload, indent=2))
@@ -73,7 +101,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.command == "verify":
-        with FaceTrust(device=args.device, similarity_threshold=args.threshold) as auth:
+        with FaceTrust(device=args.device, preset=args.preset) as auth:
             res = auth.verify(
                 args.image1,
                 args.image2,
@@ -102,6 +130,40 @@ def main(argv: Optional[List[str]] = None) -> int:
                 f"| Confidence: {res.confidence:.4f} | Attack: {res.attack_type}"
             )
         return 0 if res.is_real else 1
+
+    if args.command == "benchmark":
+        with FaceTrust(device=args.device) as auth:
+            metrics = benchmark_latency(
+                auth,
+                args.image,
+                iterations=args.iterations,
+                check_liveness=not args.no_liveness,
+            )
+        if args.json:
+            print(json.dumps(metrics, indent=2))
+        else:
+            print(
+                f"Iterations: {metrics['iterations']} | Mean Total: {metrics['mean_total_ms']} ms "
+                f"(P95: {metrics['p95_total_ms']} ms) | Throughput: {metrics['fps']} FPS"
+            )
+        return 0
+
+    if args.command == "serve":
+        try:
+            import uvicorn
+        except ImportError as exc:
+            raise ImportError(
+                "Uvicorn is required for `facetrust serve`. Run: pip install 'facetrust[server]'"
+            ) from exc
+        from facetrust.server import create_app
+
+        app = create_app(
+            preset=args.preset,
+            storage=args.storage,
+            device=args.device,
+        )
+        uvicorn.run(app, host=args.host, port=args.port)
+        return 0
 
     return 1
 
