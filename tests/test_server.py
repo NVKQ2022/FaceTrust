@@ -138,3 +138,36 @@ def test_fastapi_endpoints_and_exception_mapping():
 
     bad_r = client.post("/liveness", files={"image": ("bad.png", b"corrupt", "image/png")})
     assert bad_r.status_code == 400
+
+
+def test_fastapi_api_key_and_upload_size_limit():
+    auth = FaceTrust(
+        detector=StubServerDetector(),
+        antispoof=StubServerSpoofer(),
+        embedder=StubServerEmbedder(),
+    )
+    app = create_app(auth=auth, api_key="secret-token", max_upload_bytes=120)
+    client = TestClient(app)
+    real_bytes = _png_bytes(200)
+
+    # Health remains accessible without key
+    assert client.get("/health").status_code == 200
+
+    # Protected routes enforce API key
+    unauth = client.post("/liveness", files={"image": ("a.png", real_bytes, "image/png")})
+    assert unauth.status_code == 401
+
+    wrong = client.post(
+        "/liveness",
+        headers={"X-API-Key": "wrong"},
+        files={"image": ("a.png", real_bytes, "image/png")},
+    )
+    assert wrong.status_code == 401
+
+    # Payload over 120 bytes returns 413 Payload Too Large when authorized
+    too_big = client.post(
+        "/liveness",
+        headers={"Authorization": "Bearer secret-token"},
+        files={"image": ("a.png", b"x" * 200, "image/png")},
+    )
+    assert too_big.status_code == 413

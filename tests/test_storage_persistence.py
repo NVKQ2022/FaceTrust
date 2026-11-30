@@ -78,3 +78,34 @@ def test_registry_sqlite_uri_resolution(tmp_path):
     mem_sqlite = ModelRegistry.create_storage("sqlite:///:memory:")
     assert isinstance(mem_sqlite, SQLiteStorage)
     mem_sqlite.close()
+
+
+def test_storage_dimension_validation():
+    mem = MemoryStorage()
+    mem.enroll("alice", _unit_vec(0))
+    wrong_dim = np.ones(128, dtype=np.float32)
+
+    with pytest.raises(ValueError, match="dimension mismatch"):
+        mem.enroll("bob", wrong_dim)
+    with pytest.raises(ValueError, match="dimension mismatch"):
+        mem.search(wrong_dim)
+
+
+def test_sqlite_storage_encryption_at_rest(tmp_path):
+    fernet_mod = pytest.importorskip("cryptography.fernet")
+    key = fernet_mod.Fernet.generate_key()
+    db_file = tmp_path / "encrypted.db"
+
+    s1 = SQLiteStorage(db_path=db_file, encryption_key=key)
+    s1.enroll("alice", _unit_vec(0))
+    row = s1._conn.execute("SELECT embedding FROM face_templates").fetchone()
+    # Encrypted ciphertext must differ in size from raw 512*4=2048 byte float32 array
+    assert len(row[0]) != 512 * 4
+    s1.close()
+
+    s2 = SQLiteStorage(db_path=db_file, encryption_key=key)
+    try:
+        matches = s2.search(_unit_vec(0), top_k=1, threshold=0.90)
+        assert len(matches) == 1 and matches[0].identity_id == "alice"
+    finally:
+        s2.close()

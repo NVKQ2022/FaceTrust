@@ -64,3 +64,24 @@ def test_image_codec_rgb_and_url_and_errors():
     with patch("facetrust.utils.image.urllib.request.urlopen", return_value=FakeResp()):
         loaded = ImageCodec.to_bgr("https://example.com/face.png")
         assert loaded.shape == (10, 10, 3)
+
+    # Max payload byte cap enforcement
+    with pytest.raises(ImageDecodeError, match="exceeds max limit"):
+        ImageCodec.to_bgr(png_bytes, max_bytes=10)
+
+    with patch("facetrust.utils.image.urllib.request.urlopen", return_value=FakeResp()):
+        with pytest.raises(ImageDecodeError, match="exceeded max size limit"):
+            ImageCodec.to_bgr("https://example.com/face.png", max_bytes=10)
+
+
+def test_image_codec_exif_orientation_transposition():
+    # Create a 40x20 wide image tagged with EXIF Orientation=6 (rotate 90 CW / 270 CCW)
+    wide = Image.new("RGB", (40, 20), color=(255, 0, 0))
+    exif = Image.Exif()
+    exif[274] = 6  # Orientation = 6
+    buf = io.BytesIO()
+    wide.save(buf, format="JPEG", exif=exif)
+
+    bgr = ImageCodec.to_bgr(buf.getvalue())
+    # Oriented upright: height=40, width=20
+    assert bgr.shape == (40, 20, 3)

@@ -4,6 +4,10 @@ multi-face group identification, multi-frame video liveness, and benchmarks.
 """
 
 import asyncio
+import os
+from pathlib import Path
+import subprocess
+import sys
 from typing import List
 import numpy as np
 import pytest
@@ -242,3 +246,18 @@ def test_benchmark_and_evaluation_metrics():
     assert pad_metrics["apcer"] == 0.0
     assert pad_metrics["bpcer"] == 0.0
     assert pad_metrics["acer"] == 0.0
+
+
+def test_lazy_imports_and_py_typed():
+    import facetrust
+
+    assert (Path(facetrust.__file__).parent / "py.typed").is_file()
+    code = (
+        "import sys, facetrust; "
+        "assert 'mediapipe' not in sys.modules; "
+        "assert 'onnxruntime' not in sys.modules; "
+        "assert 'cv2' not in sys.modules"
+    )
+    env = {**os.environ, "PYTHONPATH": str(Path(facetrust.__file__).parent.parent)}
+    proc = subprocess.run([sys.executable, "-c", code], env=env, check=False)
+    assert proc.returncode == 0
