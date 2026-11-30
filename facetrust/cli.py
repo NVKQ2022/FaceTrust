@@ -77,6 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--preset", choices=list(PRESETS.keys()), default="balanced", help="Config preset"
     )
     serve_p.add_argument("--device", default="cpu", choices=["cpu", "cuda", "tensorrt"])
+    serve_p.add_argument("--api-key", default=None, help="Optional API key for protected routes")
+    serve_p.add_argument(
+        "--max-upload-mb", type=int, default=15, help="Max upload size in megabytes"
+    )
 
     return parser
 
@@ -161,6 +165,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             preset=args.preset,
             storage=args.storage,
             device=args.device,
+            api_key=args.api_key,
+            max_upload_bytes=max(1, args.max_upload_mb) * 1024 * 1024,
         )
         uvicorn.run(app, host=args.host, port=args.port)
         return 0
