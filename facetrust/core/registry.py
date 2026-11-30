@@ -24,13 +24,29 @@ class ModelRegistry:
     _aligners: Dict[str, Type[BaseAligner]] = {}
     _embedders: Dict[str, Type[BaseEmbedder]] = {}
     _storages: Dict[str, Type[BaseStorage]] = {}
+    _builtins_loaded: bool = False
 
     # --- Internal Helpers ---
+
+    @classmethod
+    def _ensure_builtins_loaded(cls) -> None:
+        if cls._builtins_loaded:
+            return
+        cls._builtins_loaded = True
+        try:
+            from facetrust.backends import register_builtins
+
+            register_builtins()
+        except Exception:
+            cls._builtins_loaded = False
+            raise
 
     @classmethod
     def _register(
         cls, store: Dict[str, Type[T]], name: str
     ) -> Callable[[Type[T]], Type[T]]:
+        cls._ensure_builtins_loaded()
+
         def decorator(subclass: Type[T]) -> Type[T]:
             store[name.lower()] = subclass
             return subclass
@@ -58,6 +74,7 @@ class ModelRegistry:
     ) -> T:
         if isinstance(target, base_cls):
             return target
+        cls._ensure_builtins_loaded()
         name = target.lower()
         if name not in store:
             raise KeyError(
@@ -166,6 +183,7 @@ class ModelRegistry:
     @classmethod
     def list_available(cls) -> Dict[str, list]:
         """Returns all registered backend identifiers."""
+        cls._ensure_builtins_loaded()
         return {
             "detectors": list(cls._detectors.keys()),
             "antispoofers": list(cls._antispoofers.keys()),

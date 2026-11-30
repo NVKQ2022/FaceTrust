@@ -8,9 +8,15 @@ Quickstart:
     >>> print(result.is_trusted, result.similarity)
 """
 
-__version__ = "0.1.0"
+from importlib import import_module
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
+from typing import Any
 
-from facetrust.core.client import FaceTrust
+try:
+    __version__ = _pkg_version("facetrust")
+except PackageNotFoundError:
+    __version__ = "0.1.0"
+
 from facetrust.core.config import FaceTrustConfig
 from facetrust.core.exceptions import (
     FaceTrustError,
@@ -32,9 +38,26 @@ from facetrust.core.types import (
     VerificationResult,
     VideoLivenessResult,
 )
-from facetrust.backends.storage.langchain import LangChainVectorStoreAdapter
-from facetrust.integrations.langchain import FaceTrustEmbeddings
-from facetrust.utils.image import ImageCodec
+
+_LAZY_EXPORTS = {
+    "FaceTrust": ("facetrust.core.client", "FaceTrust"),
+    "LangChainVectorStoreAdapter": (
+        "facetrust.backends.storage.langchain",
+        "LangChainVectorStoreAdapter",
+    ),
+    "FaceTrustEmbeddings": ("facetrust.integrations.langchain", "FaceTrustEmbeddings"),
+    "ImageCodec": ("facetrust.utils.image", "ImageCodec"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_EXPORTS:
+        module_path, attr = _LAZY_EXPORTS[name]
+        val = getattr(import_module(module_path), attr)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module 'facetrust' has no attribute '{name}'")
+
 
 __all__ = [
     "__version__",

@@ -2,7 +2,9 @@
 Core components of FaceTrust.
 """
 
-from .client import FaceTrust
+from importlib import import_module
+from typing import Any
+
 from .config import FaceTrustConfig
 from .exceptions import (
     FaceTrustError,
@@ -24,6 +26,15 @@ from .types import (
     VerificationResult,
     VideoLivenessResult,
 )
+
+
+def __getattr__(name: str) -> Any:
+    if name == "FaceTrust":
+        val = getattr(import_module("facetrust.core.client"), "FaceTrust")
+        globals()["FaceTrust"] = val
+        return val
+    raise AttributeError(f"module 'facetrust.core' has no attribute '{name}'")
+
 
 __all__ = [
     "FaceTrust",

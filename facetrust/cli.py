@@ -8,7 +8,6 @@ import json
 from pathlib import Path
 from typing import List, Optional
 
-import facetrust.backends  # noqa: F401
 from facetrust import __version__
 from facetrust.core.client import FaceTrust
 from facetrust.core.config import PRESETS

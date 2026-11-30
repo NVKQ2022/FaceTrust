@@ -8,9 +8,6 @@ from typing import Any, List, Optional, Sequence, Tuple, Union
 import numpy as np
 from PIL import Image
 
-# Ensure built-in backends are registered
-import facetrust.backends  # noqa: F401
-
 from facetrust.backends.base import (
     BaseAligner,
     BaseAntiSpoofer,
@@ -24,6 +21,7 @@ from facetrust.core.exceptions import (
     QualityCheckError,
     SpoofAttackError,
 )
+from facetrust.core.liveness import evaluate_video_liveness
 from facetrust.core.registry import ModelRegistry
 from facetrust.core.types import (
     FaceDetection,
@@ -122,19 +120,6 @@ class FaceTrust:
         if extracted.ndim == 1:
             return [extracted]
         return [extracted[row] for row in range(extracted.shape[0])]
-
-    @staticmethod
-    def _landmark_vector(face: FaceDetection) -> np.ndarray:
-        kp = face.keypoints
-        return np.array(
-            [
-                [kp.right_eye.x, kp.right_eye.y],
-                [kp.left_eye.x, kp.left_eye.y],
-                [kp.nose_tip.x, kp.nose_tip.y],
-                [kp.mouth_center.x, kp.mouth_center.y],
-            ],
-            dtype=np.float32,
-        )
 
     def _prepare_face_tensor(
         self,
@@ -344,91 +329,15 @@ class FaceTrust:
         """
         if not self.antispoofer:
             raise RuntimeError("Anti-spoofing is disabled in current FaceTrust configuration.")
-
-        confidences: List[float] = []
-        real_count = 0
-        print_votes = 0
-        replay_votes = 0
-        motion_deltas: List[float] = []
-        prev_pts: Optional[np.ndarray] = None
-
-        for frame in frames:
-            img_bgr = ImageCodec.to_bgr(frame, color_format=color_format)
-            face = self.detector.detect_best(
-                img_bgr, strategy=self.config.face_selection_strategy
-            )
-            if not face:
-                continue
-
-            live = self.antispoofer.check_liveness(img_bgr, face.bbox)
-            confidences.append(live.confidence)
-            if live.is_real:
-                real_count += 1
-            elif live.attack_type == "print":
-                print_votes += 1
-            else:
-                replay_votes += 1
-
-            pts = self._landmark_vector(face)
-            if prev_pts is not None:
-                drift = float(np.linalg.norm(pts - prev_pts, axis=1).mean())
-                motion_deltas.append(drift / max(float(face.bbox.width), 1.0))
-            prev_pts = pts
-
-        evaluated = len(confidences)
-        if evaluated == 0:
-            return VideoLivenessResult(
-                is_real=False,
-                confidence=0.0,
-                frames_evaluated=0,
-                real_frame_ratio=0.0,
-                motion_score=0.0,
-                label="No Face",
-                attack_type=None,
-            )
-
-        mean_conf = float(np.mean(confidences))
-        real_ratio = real_count / evaluated
-        motion_score = float(np.mean(motion_deltas)) if motion_deltas else 0.0
-
-        passive_ok = (
-            real_ratio >= min_real_ratio and mean_conf >= self.config.liveness_threshold
-        )
-        motion_ok = (
-            min_motion_score <= 0.0 or evaluated < 2 or motion_score >= min_motion_score
-        )
-
-        if not passive_ok:
-            attack = "print" if print_votes >= replay_votes else "replay"
-            return VideoLivenessResult(
-                is_real=False,
-                confidence=round(mean_conf, 4),
-                frames_evaluated=evaluated,
-                real_frame_ratio=round(real_ratio, 4),
-                motion_score=round(motion_score, 4),
-                label="Spoof",
-                attack_type=attack,
-            )
-
-        if not motion_ok:
-            return VideoLivenessResult(
-                is_real=False,
-                confidence=round(mean_conf, 4),
-                frames_evaluated=evaluated,
-                real_frame_ratio=round(real_ratio, 4),
-                motion_score=round(motion_score, 4),
-                label="Spoof",
-                attack_type="static_replay",
-            )
-
-        return VideoLivenessResult(
-            is_real=True,
-            confidence=round(mean_conf, 4),
-            frames_evaluated=evaluated,
-            real_frame_ratio=round(real_ratio, 4),
-            motion_score=round(motion_score, 4),
-            label="Real",
-            attack_type=None,
+        return evaluate_video_liveness(
+            frames=frames,
+            detector=self.detector,
+            antispoofer=self.antispoofer,
+            liveness_threshold=self.config.liveness_threshold,
+            selection_strategy=self.config.face_selection_strategy,
+            min_real_ratio=min_real_ratio,
+            min_motion_score=min_motion_score,
+            color_format=color_format,
         )
 
     def verify(
